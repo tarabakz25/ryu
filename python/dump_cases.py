@@ -8,6 +8,9 @@ with its expected answer. Sets:
   homophones64     tests/benchmark/beam-score-cases.jsonl (measure once, at the end),
                    through the Rust engine (examples/beam_candidates) as my-ime measures
                    it: mixed romaji/English input is split into Japanese spans there.
+  --source FILE    cases from python/make_cases.py (corpus paragraphs), recorded
+                   by --jobs converters in parallel; written to data/cases/<FILE stem
+                   without -source>.jsonl.
 Each case holds its spans (one per converter reading) and, for split input, the
 layout that joins span texts with literal English.
 Output: data/cases/<set>.jsonl, the format `ryu eval` reads.
@@ -20,6 +23,7 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MY_IME = pathlib.Path(os.environ.get('MY_IME', ROOT.parent / 'my-ime'))
@@ -125,6 +129,14 @@ def record(converter, cases):
     return out
 
 
+def record_parallel(converter, cases, jobs):
+    """record() on `jobs` converter processes; output keeps the input order."""
+    size = -(-len(cases) // jobs)
+    chunks = [cases[i:i + size] for i in range(0, len(cases), size)]
+    with ThreadPoolExecutor(len(chunks)) as pool:
+        return [row for rows in pool.map(lambda chunk: record(converter, chunk), chunks) for row in rows]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--converter', type=pathlib.Path,
@@ -132,10 +144,16 @@ def main():
     parser.add_argument('--limit', type=int, default=2000)
     parser.add_argument('--sets', nargs='+', default=['dev', 'validation', 'homophones64'])
     parser.add_argument('--out', type=pathlib.Path, default=ROOT / 'data/cases')
+    parser.add_argument('--source', type=pathlib.Path, help='cases from make_cases.py instead of --sets')
+    parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) // 2))
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.source:
+        args.sets = [args.source.stem.removesuffix('-source')]
     for name in args.sets:
-        if name == 'homophones64':
+        if args.source:
+            rows = record_parallel(args.converter, [json.loads(line) for line in args.source.open()], args.jobs)
+        elif name == 'homophones64':
             rows = record_engine(list(homophone_items()), args.out)
         else:
             rows = record(args.converter, list(article_items(name, args.limit)))
