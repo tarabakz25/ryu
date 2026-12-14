@@ -79,6 +79,18 @@ JSON で欲しい時は `--json` を付けます。ファイルに書き出す�
 ### 間違えたところで表を直す
 
 ```sh
+# 採用：コーパスの文から評価と同じ形のケースを作って直す（dev・validation・64件で確かめる）
+#   1. advent など：Edu コーパスの段落に fugashi で読みを付け、40万件のケースを作る（5%は edu-check）
+uv run --project python python python/make_cases.py --source fw2edu --name edu --rate 0.012 \
+  --limit 400000 --out data/cases/edu400k-source.jsonl
+#   2. Mac：my-ime の変換器で候補を記録する（data/cases/edu400k.jsonl）
+uv run --project python python python/dump_cases.py --source data/cases/edu400k-source.jsonl
+#   3. 学習し、edu-check で設定を選ぶ
+./target/release/ryu fit --table data/table.ryu --params data/params.json --set edu \
+  --rate 0.02 --out data/trained/edu400k-r0.02.ryu data/cases/edu400k.jsonl
+./target/release/ryu eval --table data/trained/edu400k-r0.02.ryu --params data/params.json \
+  --set edu-check data/cases/edu400k.jsonl
+
 # 記録した dev のケースで直す（validation と64件で確かめる）
 ./target/release/ryu fit --table data/table.ryu --params data/params.json --set dev \
   --epochs 5 --rate 0.25 --out data/trained/fit.ryu data/cases/dev.jsonl

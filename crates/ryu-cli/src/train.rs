@@ -23,7 +23,7 @@ use ryu_core::resolve::Params;
 use ryu_core::table::TableWriter;
 use ryu_core::tokenizer::Scratch;
 use ryu_core::{PairTable, Tokenizer};
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde::Serialize;
 use std::fs::{self, File};
 use std::hash::Hasher;
@@ -500,18 +500,29 @@ pub fn fit(
     cases: &[crate::eval::Prepared],
     epochs: usize,
     rate: f32,
+    min_support: usize,
     output: &Path,
 ) -> Result<()> {
     use ryu_core::Scorer;
     let mut corrections: FxHashMap<u64, f32> = FxHashMap::default();
     let mut sum: FxHashMap<u64, f32> = FxHashMap::default();
+    // Distinct cases that updated each pair. A pair only one sentence asks for
+    // memorises that sentence; --min-support keeps those out of the table.
+    let mut support: FxHashMap<u64, FxHashSet<u32>> = FxHashMap::default();
+    let supported = |corrections: &FxHashMap<u64, f32>, support: &FxHashMap<u64, FxHashSet<u32>>| {
+        corrections
+            .iter()
+            .filter(|(key, _)| support.get(key).is_some_and(|cases| cases.len() >= min_support))
+            .map(|(&k, &v)| (k, v))
+            .collect::<FxHashMap<u64, f32>>()
+    };
     for epoch in 0..epochs {
-        let (writer, ..) = merge(table, &corrections, 0.0);
+        let (writer, ..) = merge(table, &supported(&corrections, &support), 0.0);
         let current = PairTable::from_bytes(&writer.finish())?;
         let scorer = Scorer::new(&current, params);
         let (mut right, mut wrong, mut fixable) = (0, 0, 0);
         let mut updates: Vec<(u64, f32)> = Vec::new();
-        for prepared in cases {
+        for (index, prepared) in cases.iter().enumerate() {
             let case = &prepared.case;
             if case.layout.is_some() || prepared.spans.len() != 1 || prepared.spans[0].pool.is_empty() {
                 continue;
@@ -531,7 +542,9 @@ pub fn fit(
                 for (a, b, k) in scorer.candidate_pairs(candidate, &context) {
                     let step = rate * params.multipliers[k as usize];
                     if step != 0.0 {
-                        updates.push((pack(a, b, k), sign * step));
+                        let key = pack(a, b, k);
+                        updates.push((key, sign * step));
+                        support.entry(key).or_default().insert(index as u32);
                     }
                 }
             }
@@ -552,6 +565,7 @@ pub fn fit(
         );
     }
     let averaged: FxHashMap<u64, f32> = sum.into_iter().map(|(k, v)| (k, v / epochs as f32)).collect();
+    let averaged = supported(&averaged, &support);
     let (writer, changed, added, removed) = merge(table, &averaged, 0.0);
     let entries = writer.len();
     let bytes = writer.finish();

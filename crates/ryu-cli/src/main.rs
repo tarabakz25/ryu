@@ -178,6 +178,9 @@ enum Command {
         epochs: usize,
         #[arg(long, default_value_t = 0.25)]
         rate: f32,
+        /// Keep a correction only if at least this many cases asked for it.
+        #[arg(long, default_value_t = 1)]
+        min_support: usize,
         #[arg(long)]
         out: PathBuf,
         cases: Vec<PathBuf>,
@@ -281,7 +284,7 @@ fn main() -> Result<()> {
             };
             train::train(&table, params, &homophones, &corpus, &options, &out)
         }
-        Command::Fit { table, params, set, epochs, rate, out, cases } => {
+        Command::Fit { table, params, set, epochs, rate, min_support, out, cases } => {
             let table = PairTable::load(&table)?;
             let params = eval::load_params(params.as_deref())?;
             let mut cases = eval::load(&cases)?;
@@ -289,7 +292,7 @@ fn main() -> Result<()> {
             if cases.is_empty() {
                 bail!("no cases in set {set}");
             }
-            train::fit(&table, params, &cases, epochs, rate, &out)
+            train::fit(&table, params, &cases, epochs, rate, min_support, &out)
         }
         Command::Tune { table, params, set, sweeps, out, cases } => {
             let table = PairTable::load(&table)?;
