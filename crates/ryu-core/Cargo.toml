@@ -1,0 +1,12 @@
+[package]
+name = "ryu-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+crawdad = "0.4.1"
+memmap2 = "0.9.12"
+rustc-hash = "2.1.4"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+unicode-normalization = "0.1.26"

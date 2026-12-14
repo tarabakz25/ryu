@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/ryu-core", "crates/ryu-cli"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = 1
