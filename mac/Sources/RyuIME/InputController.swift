@@ -16,6 +16,7 @@ final class RyuInputController: IMKInputController {
     /// every key, and the text around the marked range does not change meanwhile.
     private var context: (left: String, right: String)?
     static let liveDefaultsKey = "liveConversion"
+    static let suggestDefaultsKey = "showCandidatesWhileTyping"
     private static let contextLength = 128
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -26,6 +27,7 @@ final class RyuInputController: IMKInputController {
         super.activateServer(sender)
         composer.mode = .japanese
         composer.live = Self.liveEnabled
+        composer.suggests = Self.suggestEnabled
         recent = ""
     }
 
@@ -48,6 +50,7 @@ final class RyuInputController: IMKInputController {
             if composer.isComposing || composer.conversion != nil { finish(client) }
             return false
         }
+        if composer.lexicon == nil { composer.lexicon = Engine.shared.lexicon }
         let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
         render(client)
         return handled
@@ -55,11 +58,11 @@ final class RyuInputController: IMKInputController {
 
     // MARK: conversion
 
-    private func convert(_ reading: String, client: IMKTextInput) -> [String] {
+    private func convert(_ readings: [String], client: IMKTextInput) -> [String] {
         guard let converter = Engine.shared.converter else { return [] }
         let context = self.context ?? surroundings(client)
         self.context = context
-        return converter.convert(reading, left: context.left, right: context.right)
+        return converter.convert(readings: readings, left: context.left, right: context.right)
     }
 
     /// Up to 128 characters on each side of the composition.
@@ -90,13 +93,27 @@ final class RyuInputController: IMKInputController {
         UserDefaults.standard.object(forKey: liveDefaultsKey) as? Bool ?? true
     }
 
+    static var suggestEnabled: Bool {
+        UserDefaults.standard.object(forKey: suggestDefaultsKey) as? Bool ?? true
+    }
+
     override func menu() -> NSMenu! {
         let menu = NSMenu()
-        let item = NSMenuItem(title: "ライブ変換", action: #selector(toggleLive(_:)), keyEquivalent: "")
-        item.target = self
-        item.state = Self.liveEnabled ? .on : .off
-        menu.addItem(item)
+        let live = NSMenuItem(title: "ライブ変換", action: #selector(toggleLive(_:)), keyEquivalent: "")
+        live.target = self
+        live.state = Self.liveEnabled ? .on : .off
+        menu.addItem(live)
+        let suggest = NSMenuItem(title: "入力中も候補を表示", action: #selector(toggleSuggest(_:)), keyEquivalent: "")
+        suggest.target = self
+        suggest.state = Self.suggestEnabled ? .on : .off
+        menu.addItem(suggest)
         return menu
+    }
+
+    @objc func toggleSuggest(_ sender: Any?) {
+        let enabled = !Self.suggestEnabled
+        UserDefaults.standard.set(enabled, forKey: Self.suggestDefaultsKey)
+        composer.suggests = enabled
     }
 
     @objc func toggleLive(_ sender: Any?) {
@@ -128,10 +145,12 @@ final class RyuInputController: IMKInputController {
         }
         showingMarked = !marked.isEmpty
         if !composer.isComposing && composer.conversion == nil { context = nil }
-        if let page = composer.page, let total = composer.conversion?.candidates.count {
+        if let page = composer.page {
+            let total = composer.conversion?.candidates.count ?? composer.suggestions.count
             var line = NSRect.zero
             client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
-            CandidatePanel.shared.show(page.candidates, selected: page.selected, first: page.first, total: total, below: line)
+            CandidatePanel.shared.show(page.candidates, selected: page.selected, first: page.first, total: total,
+                                       numbered: composer.showsCandidates, below: line)
         } else {
             CandidatePanel.shared.hide()
         }

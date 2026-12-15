@@ -3,12 +3,15 @@
 #   RYU_MOZC    Mozc dictionary_oss directory   (default: data/mozc)
 #   RYU_TABLE   pair table                       (default: data/trained/edu400k-r0.02.ryu)
 #   RYU_PARAMS  ranking parameters               (default: data/params-rust.json)
+#   RYU_ENGLISH English word frequencies, CC BY-SA 4.0 (default: ../my-ime/resources/english-frequency.tsv;
+#               optional: without it only packaging/english-terms.txt is recognized)
 set -euo pipefail
 MAC="$(cd "$(dirname "$0")/.." && pwd)"
 ROOT="$(cd "$MAC/.." && pwd)"
 MOZC="${RYU_MOZC:-$ROOT/data/mozc}"
 TABLE="${RYU_TABLE:-$ROOT/data/trained/edu400k-r0.02.ryu}"
 PARAMS="${RYU_PARAMS:-$ROOT/data/params-rust.json}"
+ENGLISH="${RYU_ENGLISH:-$ROOT/../my-ime/resources/english-frequency.tsv}"
 cd "$MAC"
 swift build -c release
 mkdir -p dist
@@ -29,6 +32,13 @@ cp "$DICT" "$APP/Contents/Resources/ryu.dict"
 cp "$TABLE" "$APP/Contents/Resources/table.ryu"
 cp "$PARAMS" "$APP/Contents/Resources/params.json"
 cp "$MOZC/README.txt" "$APP/Contents/Resources/licenses/Mozc-dictionary_oss-README.txt"
+cp packaging/english-terms.txt "$APP/Contents/Resources/english-terms.txt"
+if [[ -f "$ENGLISH" ]]; then
+  cp "$ENGLISH" "$APP/Contents/Resources/english-frequency.tsv"
+  cp packaging/english-frequency-LICENSE.txt "$APP/Contents/Resources/licenses/english-frequency.txt"
+else
+  echo "warning: $ENGLISH not found; only packaging/english-terms.txt is bundled" >&2
+fi
 /usr/bin/plutil -lint "$APP/Contents/Info.plist" >/dev/null
 /usr/bin/codesign --force --sign - "$APP"
 /usr/bin/codesign --verify --strict "$APP"

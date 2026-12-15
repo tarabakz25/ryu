@@ -34,9 +34,11 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 
 | キー | 動作 |
 |---|---|
-| 英字・記号 | ローマ字からかなへ。`nn`＋母音で「んな」（konnichiha → こんにちは）、`kk` → っ、`tch` → っち、`-,.[]/` → ー、。「」・ |
+| 英字・記号 | ローマ字からかなへ。`nn`＋母音は「ん＋な行」（konnichiha → こんにちは）と「ん＋母音」（hannei → はんえい）の両方の読みで変換し、辞書で最小コストの道が安い方を1位にする（もう一方は Space の候補に入る。`kinnen` は近年が1位、禁煙は候補）、`kk` → っ、`tch` → っち、`-,.[]/` → ー、。「」・ |
 | （打つたび） | **ライブ変換**：確定済みのかな部分を変換して表示し、まだかなにならないローマ字は後ろに付ける（`kyouhak` → 今日はk） |
-| Space／↓、↑ | 表示中の1位を飛ばして2位へ進み、候補窓を出す。続けて押すと次の候補へ／前の候補へ |
+| （打つたび） | **入力中の候補窓**：Space で出る候補の一覧を、打っている間も開いておく。1行目（強調）が Enter で確定するもの。番号は付けず、数字キーは普通に入力される |
+| 英単語 | ローマ字で読めない英単語は英語のまま出す（`react` → React、`reactwotsukau` → Reactを使う）。下の「英語の混在」 |
+| Space／↓、↑ | 表示中の1位を飛ばして2位へ進み、候補窓を出す（1位がまだ表示に出ていない時は1位を選ぶ。`git` を打って「ぎt」と出ている時は git）。続けて押すと次の候補へ／前の候補へ |
 | 1〜9 | 候補窓の候補を選んで確定 |
 | Enter | 表示中のものを確定（末尾の n は「ん」にしてから変換し直す） |
 | Esc | 候補窓を出している時は閉じる。入力中は1回目でかな表示に戻し（その入力の間はかなのまま）、2回目で消す |
@@ -47,7 +49,22 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 
 入力中でない時の Space・Enter・矢印はアプリにそのまま渡します（Space は半角）。
 
-ライブ変換は入力メニューの「ライブ変換」で切り替えられます（既定はオン）。オフにすると、入力中はかなで表示し、Space で変換を始め（1回目は候補窓を出さずに1位を表示）、Enter でかなを確定します。
+ライブ変換は入力メニューの「ライブ変換」で、入力中の候補窓は「入力中も候補を表示」で切り替えられます（どちらも既定はオン。候補窓はライブ変換の時だけ出ます）。オフにすると、入力中はかなで表示し、Space で変換を始め（1回目は候補窓を出さずに1位を表示）、Enter でかなを確定します。
+
+**英語の混在**
+- 打ったキーを、英単語とローマ字の区間に分けます（`EnglishLexicon.split`、区間の費用の最小化）。
+  - 英単語：1 − 0.01×文字数（長い語を少し優先。`swiftuide` → SwiftUIで）
+  - ローマ字：0.5 ＋ かなにならず残った英字1つにつき10
+- そのため、**英語になるのは、ローマ字では読めない文字が残るところだけ**です。
+  - 英語になる：`react`（れあ**c**t）、`gitde`（ぎ**t**で）、`html`
+  - 日本語のまま：`made`（まで）、`hatesuto`（はてすと）。英語の綴りは Space の候補に入ります。
+- 打っている途中の末尾のキーは、表示には数えません。`git` は打っている間「ぎt」と表示し、Enter で git になります（`shite`（して）を打つ途中で一瞬 shit と出るような、ちらつきを避けるため）。Enter で何になるかは、入力中の候補窓の1行目で見えます。
+- 大文字で始めて打った語は、ローマ字で読めても英語にします（`claudecode` は Claudeこで、`claudeCode` は ClaudeCode）。大文字は打ったまま残します。
+- 小文字で打った時の表記は `packaging/english-terms.txt` に従います（react → React、nextjs → Next.js）。
+- 英語に挟まれた日本語の区間は、それぞれ別に変換します。今はアプリの文脈だけを使い、隣の英語は文脈に入れていません。
+- 語彙
+  - `english-terms.txt`：Ryu 用に作った技術語の一覧（表記つき）
+  - `english-frequency.tsv`：my-ime の英語頻度表（FrequencyWords 由来の2万語、CC BY-SA 4.0）。`RYU_ENGLISH` で替えられ、無ければ技術語だけで動きます。
 
 **前後の文脈は、入力の始めに1回だけアプリから取ります。** ライブ変換はキーごとに変換しますが、入力中は未確定の範囲の外の文字が変わらないので、取り直しません。候補を確定してそのまま次を打ち始めた時は、確定した文字を左の文脈の後ろに足します。
 
@@ -61,6 +78,7 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 **同梱するもの**
 - 表：`data/trained/edu400k-r0.02.ryu`
 - パラメータ：`data/params-rust.json`
+- 英語の語彙：`packaging/english-terms.txt`、`../my-ime/resources/english-frequency.tsv`（ライセンス文は `licenses/` に入れる）
 
 `data/cases-rust/dev.jsonl` で比べて決めました（元の表 89.7%、Edu で直した表 90.2%）。どちらも `RYU_TABLE` / `RYU_PARAMS` で替えられます。
 
@@ -68,7 +86,7 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 - 文節の区切り直し
 - 個人の学習
 - 予測変換
-- 英日混在の判定
+- 英語と英語が続き、後ろの語がローマ字で読める場合（`dockerfile` → Dockerふぃぇ。`dockerFile` と打てば英語）
 - 入力中のカーソル移動
 
 ## Rust との一致（2026-12-15）
@@ -109,12 +127,12 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 ## 検証の手順
 
 ```sh
-cd mac && swift test                               # エンジン14件・入力15件
+cd mac && swift test                               # エンジン14件・入力26件
 .build/release/ryu-mac build-dict ../data/mozc dist/ryu.dict
 .build/release/ryu-mac record --dict dist/ryu.dict --out /tmp/swift.jsonl ../data/cases/validation.jsonl
 ../target/release/ryu record --dict ../data/mozc --out /tmp/rust.jsonl ../data/cases/validation.jsonl
 uv run --project ../python python ../python/compare_records.py /tmp/rust.jsonl /tmp/swift.jsonl
 .build/release/ryu-mac rank --table T --params P --predictions /tmp/s.jsonl CASES
 ../target/release/ryu eval --table T --params P --predictions /tmp/r.jsonl CASES
-dist/Ryu.app/Contents/MacOS/Ryu --self-test        # 同梱物の読み込みと、文脈で「洗濯する／選択する」が変わること
+dist/Ryu.app/Contents/MacOS/Ryu --self-test        # 同梱物の読み込み、文脈で「洗濯する／選択する」が変わること、react → React
 ```

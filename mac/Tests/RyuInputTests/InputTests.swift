@@ -44,8 +44,14 @@ func fakeConvert(_ reading: String) -> [String] {
     case "かん": ["缶", "感"]
     case "か": ["蚊", "可"]
     case "です": ["です"]
+    case "はんえい": ["反映", "繁栄"]
     default: []
     }
+}
+
+/// Like `Converter.convert(readings:)`: the first reading that converts.
+func fakeConvert(_ readings: [String]) -> [String] {
+    readings.lazy.map { fakeConvert($0) }.first { !$0.isEmpty } ?? []
 }
 
 /// Composer without live conversion (Space converts, Enter commits kana).
@@ -190,4 +196,160 @@ func press(_ composer: inout Composer, _ keys: Key...) -> [Bool] {
     #expect(composer.takeCommitted() == "缶")
     copy.commitAll()
     #expect(copy.takeCommitted() == "蚊ん")
+}
+
+// MARK: English
+
+let lexicon = EnglishLexicon(words: ["react", "made", "hate", "git", "rust", "test", "hat", "native"],
+                             terms: ["React", "TypeScript", "Next.js"])
+
+func english() -> Composer {
+    var composer = Composer()
+    composer.lexicon = lexicon
+    return composer
+}
+
+@Test func englishOnlyWhereRomajiCannotRead() {
+    #expect(lexicon.split("react", final: false) == [.english("React")])
+    #expect(lexicon.split("typescript", final: true) == [.english("TypeScript")])
+    #expect(lexicon.split("nextjs", final: true) == [.english("Next.js")])
+    // Readable as romaji: stays Japanese.
+    #expect(lexicon.split("made", final: true) == nil)
+    #expect(lexicon.split("hatesuto", final: true) == nil)
+    // Still typing: the t of ぎt may become た.
+    #expect(lexicon.split("git", final: false) == nil)
+    #expect(lexicon.split("git", final: true) == [.english("git")])
+    // Capitals stay as typed.
+    #expect(lexicon.split("RUST", final: true) == [.english("RUST")])
+}
+
+@Test func englishLiveWhileTyping() {
+    var composer = english()
+    press(&composer, .text("r"), .text("e"), .text("a"))
+    #expect(composer.marked == "れあ")
+    press(&composer, .text("c"))
+    #expect(composer.marked == "れあc")
+    press(&composer, .text("t"))
+    #expect(composer.marked == "React")
+    press(&composer, .text("w"))
+    #expect(composer.marked == "Reactw")
+    press(&composer, .text("o"))
+    #expect(composer.marked == "Reactを")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "Reactを")
+}
+
+@Test func englishBetweenJapanese() {
+    var composer = english()
+    press(&composer, .text("kanjitorustwo"))
+    #expect(composer.marked == "かんじとrustを")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "かんじとrustを")
+}
+
+@Test func englishOnEnterAndSpace() {
+    var composer = english()
+    press(&composer, .text("git"))
+    #expect(composer.marked == "ぎt")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "git")
+
+    // Romaji wins, the English word waits on Space.
+    press(&composer, .text("made"))
+    #expect(composer.marked == "まで")
+    press(&composer, .space)
+    #expect(composer.marked == "made")
+    #expect(composer.page?.candidates == ["まで", "made", "マデ"])
+}
+
+@Test func englishEditing() {
+    var composer = english()
+    press(&composer, .text("react"), .backspace)
+    #expect(composer.marked == "れあc")
+    press(&composer, .text("t"), .escape)
+    #expect(composer.marked == "れあct")
+    press(&composer, .escape)
+    #expect(!composer.isComposing)
+    press(&composer, .text("React"), .function(10))
+    #expect(composer.marked == "React")
+}
+
+@Test func englishLongerWordAndCapitals() {
+    let lexicon = EnglishLexicon(words: ["swift", "claude", "code"], terms: ["SwiftUI"])
+    #expect(lexicon.split("swiftuide", final: true) == [.english("SwiftUI"), .romaji(romaji("de"))])
+    // code reads as こで; a capital C asks for English.
+    #expect(lexicon.split("claudecode", final: true) == [.english("claude"), .romaji(romaji("code"))])
+    #expect(lexicon.split("claudeCode", final: true) == [.english("claude"), .english("Code")])
+}
+
+func romaji(_ keys: String) -> RomajiBuffer {
+    var buffer = RomajiBuffer()
+    buffer.type(keys)
+    buffer.flush()
+    return buffer
+}
+
+// MARK: list while typing
+
+@Test func listStaysOpenWhileTyping() {
+    var composer = Composer()
+    press(&composer, .text("kanji"))
+    #expect(composer.marked == "漢字")
+    #expect(composer.showsSuggestions && !composer.showsCandidates)
+    #expect(composer.page?.candidates == ["漢字", "感じ", "幹事", "かんじ", "カンジ"])
+    #expect(composer.page?.selected == 0)
+    // Digits type while the list is only showing.
+    press(&composer, .text("3"))
+    #expect(composer.takeCommitted() == "" && composer.isComposing)
+    press(&composer, .backspace, .escape)
+    #expect(composer.marked == "かんじ" && composer.page == nil)
+}
+
+@Test func listShowsWhatEnterCommits() {
+    var composer = english()
+    press(&composer, .text("git"))
+    #expect(composer.marked == "ぎt")
+    #expect(composer.suggestions.first == "git")
+    // The first row is not shown yet: Space takes it rather than skipping it.
+    press(&composer, .space)
+    #expect(composer.marked == "git" && composer.showsCandidates)
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "git")
+}
+
+@Test func listCanBeTurnedOff() {
+    var composer = Composer()
+    composer.suggests = false
+    press(&composer, .text("kanji"))
+    #expect(composer.marked == "漢字" && composer.page == nil)
+    press(&composer, .space)
+    #expect(composer.marked == "感じ" && composer.showsCandidates)
+}
+
+// MARK: nn
+
+func readings(_ keys: String) -> [String] {
+    var buffer = RomajiBuffer()
+    buffer.type(keys)
+    buffer.flush()
+    return buffer.readings
+}
+
+@Test func nnBeforeVowelReadsBothWays() {
+    #expect(readings("hannei") == ["はんねい", "はんえい"])
+    #expect(readings("honnya") == ["ほんにゃ", "ほんや"])
+    #expect(readings("konnichiha") == ["こんにちは", "こんいちは"])
+    // Unambiguous: nnn, n before a consonant, n'.
+    #expect(readings("konnnichiha") == ["こんにちは"])
+    #expect(readings("kanji") == ["かんじ"])
+    #expect(readings("hon'ya") == ["ほんや"])
+    #expect(readings("anna").count == 2 && readings("annaianna").count == 4)
+}
+
+@Test func nnTakesTheReadingThatConverts() {
+    var composer = Composer()
+    press(&composer, .text("hannei"))
+    #expect(composer.marked == "反映")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "反映")
 }

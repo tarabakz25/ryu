@@ -38,10 +38,12 @@ final class CandidatePanel {
     }
 
     /// `line` is the composition's line rectangle in screen coordinates.
-    func show(_ candidates: [String], selected: Int, first: Int, total: Int, below line: NSRect) {
+    /// `numbered`: digits pick a row (converting); otherwise the list only
+    /// shows what Enter and Space would give (typing), without numbers or a count.
+    func show(_ candidates: [String], selected: Int, first: Int, total: Int, numbered: Bool, below line: NSRect) {
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (offset, candidate) in candidates.enumerated() {
-            let label = NSTextField(labelWithString: "\(offset + 1)  \(candidate)")
+            let label = NSTextField(labelWithString: numbered ? "\(offset + 1)  \(candidate)" : candidate)
             label.font = font
             label.wantsLayer = true
             label.layer?.cornerRadius = 4
@@ -53,12 +55,14 @@ final class CandidatePanel {
             stack.addArrangedSubview(label)
             label.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -8).isActive = true
         }
-        let footer = NSTextField(labelWithString: "\(first + selected + 1)/\(total)")
-        footer.font = NSFont.systemFont(ofSize: 11)
-        footer.textColor = .secondaryLabelColor
-        footer.alignment = .right
-        stack.addArrangedSubview(footer)
-        footer.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -8).isActive = true
+        if numbered {
+            let footer = NSTextField(labelWithString: "\(first + selected + 1)/\(total)")
+            footer.font = NSFont.systemFont(ofSize: 11)
+            footer.textColor = .secondaryLabelColor
+            footer.alignment = .right
+            stack.addArrangedSubview(footer)
+            footer.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -8).isActive = true
+        }
 
         let size = stack.fittingSize
         let width = max(size.width, 120)

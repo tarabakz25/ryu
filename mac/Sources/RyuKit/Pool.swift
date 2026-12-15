@@ -98,7 +98,29 @@ public final class Converter: Sendable {
 
     /// Ranked whole-reading candidates.
     public func convert(_ reading: String, left: String = "", right: String = "") -> [String] {
-        let span = dictionary.span(reading)
+        rank(dictionary.span(reading), left: left, right: right)
+    }
+
+    /// Candidates for keys that may mean several readings (hannei: はんねい or
+    /// はんえい). The reading whose best path the dictionary finds cheapest
+    /// comes first; the others' candidates follow.
+    public func convert(readings: [String], left: String = "", right: String = "") -> [String] {
+        guard readings.count > 1 else { return convert(readings.first ?? "", left: left, right: right) }
+        let spans = readings.map(dictionary.span)
+        let value = { (span: Span) in span.pool.first?.value ?? -.infinity }
+        let order = spans.indices.sorted { a, b in
+            value(spans[a]) != value(spans[b]) ? value(spans[a]) > value(spans[b]) : a < b
+        }
+        var out: [String] = []
+        for index in order {
+            for candidate in rank(spans[index], left: left, right: right) where !out.contains(candidate) {
+                out.append(candidate)
+            }
+        }
+        return out
+    }
+
+    private func rank(_ span: Span, left: String, right: String) -> [String] {
         guard let scorer, !span.pool.isEmpty else { return span.ordinary }
         return scorer.convert(pool: span.pool, slots: span.slots, context: scorer.context(left: left, right: right))
     }
