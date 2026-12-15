@@ -4,8 +4,10 @@
 /// (konnichiha → こんにちは), otherwise ん (kannji → かんじ, konnnichiha also works).
 /// A doubled consonant becomes っ (kka → っか).
 public struct RomajiBuffer: Equatable, Sendable {
-    /// Resolved units: the kana and the keys that produced it.
-    public private(set) var units: [(kana: String, keys: String)] = []
+    /// Resolved units: the kana and the keys that produced it. `lookahead`
+    /// units were decided by the keys after them (the ん of nk, the っ of kk,
+    /// the r of rf), so they go back to pending when those keys are deleted.
+    public private(set) var units: [(kana: String, keys: String, lookahead: Bool)] = []
     /// Keys not yet resolved, as typed (case kept; the table is matched in lowercase).
     public private(set) var pending = ""
 
@@ -67,17 +69,27 @@ public struct RomajiBuffer: Equatable, Sendable {
     public mutating func deleteBackward() {
         if !pending.isEmpty {
             pending.removeLast()
+            // korf ⌫ e reads これ, not こrえ: undo what the deleted key decided.
+            var keys = pending
+            while let last = units.last, last.lookahead {
+                keys = last.keys + keys
+                units.removeLast()
+            }
+            if keys != pending {
+                pending = keys
+                resolve()
+            }
         } else if var last = units.popLast() {
             last.kana.removeLast()
             // Part of a unit is left (きゃ → き): its keys no longer apply.
-            if !last.kana.isEmpty { last.keys = last.kana; units.append(last) }
+            if !last.kana.isEmpty { last.keys = last.kana; last.lookahead = false; units.append(last) }
         }
     }
 
-    private mutating func emit(_ kana: String, count: Int) {
+    private mutating func emit(_ kana: String, count: Int, lookahead: Bool = false) {
         let keys = String(pending.prefix(count))
         pending.removeFirst(count)
-        units.append((kana, keys))
+        units.append((kana, keys, lookahead))
     }
 
     static func lower(_ keys: String) -> String {
@@ -97,15 +109,15 @@ public struct RomajiBuffer: Equatable, Sendable {
             if chars.count >= 2 {
                 if chars[0] == "n", chars[1] == "n" {
                     // nn + vowel/y: ん, then n + vowel; nn + other: ん, other.
-                    emit("ん", count: "aiueoy".contains(chars[2]) ? 1 : 2)
+                    emit("ん", count: "aiueoy".contains(chars[2]) ? 1 : 2, lookahead: true)
                 } else if chars[0] == "n" {
-                    emit("ん", count: 1)
+                    emit("ん", count: 1, lookahead: true)
                 } else if (chars[0] == chars[1] && chars[0].isLetter && chars[0].isASCII && !"aiueo".contains(chars[0]))
                             || (chars[0] == "t" && chars[1] == "c") {
                     // kk → っk; tch → っch (matcha).
-                    emit("っ", count: 1)
+                    emit("っ", count: 1, lookahead: true)
                 } else {
-                    emit(String(self.pending.first!), count: 1)
+                    emit(String(self.pending.first!), count: 1, lookahead: true)
                 }
             } else {
                 emit(Self.symbols[chars[0]] ?? String(self.pending.first!), count: 1)
