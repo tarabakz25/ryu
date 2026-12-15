@@ -82,13 +82,17 @@ extension MozcDictionary {
 
 /// The whole engine: dictionary candidates ranked by the pair table using the
 /// text around the cursor. Without a table, the dictionary order stands.
+/// With a user model, its residuals take part in every conversion and
+/// `learn` adds to them.
 public final class Converter: Sendable {
     public let dictionary: MozcDictionary
     public let scorer: Scorer?
+    public let user: UserModel?
 
-    public init(dictionary: MozcDictionary, scorer: Scorer?) {
+    public init(dictionary: MozcDictionary, scorer: Scorer?, user: UserModel? = nil) {
         self.dictionary = dictionary
         self.scorer = scorer
+        self.user = user
     }
 
     public convenience init(dictionary: URL, table: URL?, params: URL?) throws {
@@ -98,30 +102,124 @@ public final class Converter: Sendable {
 
     /// Ranked whole-reading candidates.
     public func convert(_ reading: String, left: String = "", right: String = "") -> [String] {
-        rank(dictionary.span(reading), left: left, right: right)
+        convert(readings: [reading], left: left, right: right)
     }
 
     /// Candidates for keys that may mean several readings (hannei: はんねい or
     /// はんえい). The reading whose best path the dictionary finds cheapest
-    /// comes first; the others' candidates follow.
+    /// (with the user's word preferences) comes first; the others' candidates follow.
     public func convert(readings: [String], left: String = "", right: String = "") -> [String] {
-        guard readings.count > 1 else { return convert(readings.first ?? "", left: left, right: right) }
-        let spans = readings.map(dictionary.span)
+        ranked(readings, Ranking(self, left: left, right: right)).flatMap { $0.order.map(\.text) }.uniqued()
+    }
+
+    /// One conversion's scorer (with a snapshot of the user's residuals) and context.
+    struct Ranking {
+        let scorer: Scorer?
+        let weights: UserWeights
+        let context: Context?
+
+        init(_ converter: Converter, left: String, right: String) {
+            weights = converter.user?.snapshot ?? UserWeights()
+            var scorer = converter.scorer
+            scorer?.user = weights
+            self.scorer = scorer
+            context = scorer?.context(left: left, right: right)
+        }
+    }
+
+    /// Each reading's pool (with the joint choice) in rank order, readings ordered.
+    func ranked(_ readings: [String], _ ranking: Ranking) -> [(span: Span, order: [Candidate])] {
+        let spans = readings.map { prefer(dictionary.span($0), ranking.weights) }
         let value = { (span: Span) in span.pool.first?.value ?? -.infinity }
         let order = spans.indices.sorted { a, b in
             value(spans[a]) != value(spans[b]) ? value(spans[a]) > value(spans[b]) : a < b
         }
-        var out: [String] = []
-        for index in order {
-            for candidate in rank(spans[index], left: left, right: right) where !out.contains(candidate) {
-                out.append(candidate)
+        return order.map { index in
+            let span = spans[index]
+            guard let scorer = ranking.scorer, let context = ranking.context, !span.pool.isEmpty else {
+                // Without a table only the lattice's own paths are offered.
+                let ordinary = Set(span.ordinary)
+                return (span, span.pool.filter { ordinary.contains($0.text) })
             }
+            let (pool, order) = scorer.convertPool(pool: span.pool, slots: span.slots, context: context)
+            return (span, order.map { pool[$0] })
         }
-        return out
     }
 
-    private func rank(_ span: Span, left: String, right: String) -> [String] {
-        guard let scorer, !span.pool.isEmpty else { return span.ordinary }
-        return scorer.convert(pool: span.pool, slots: span.slots, context: scorer.context(left: left, right: right))
+    /// The user's word preferences added to the pool and slot values; the
+    /// pool is then ordered by value, so a preferred candidate leads.
+    func prefer(_ span: Span, _ weights: UserWeights) -> Span {
+        guard !weights.words.isEmpty else { return span }
+        var span = span
+        var changed = false
+        for index in span.pool.indices {
+            let bias = span.pool[index].words.reduce(Float(0)) { $0 + weights.bias($1) }
+            if bias != 0 {
+                changed = true
+                span.pool[index].value += bias
+                for word in span.pool[index].words.indices { span.pool[index].words[word].value += weights.bias(span.pool[index].words[word]) }
+            }
+        }
+        for slot in span.slots.indices {
+            for alternative in span.slots[slot].alternatives.indices {
+                span.slots[slot].alternatives[alternative].value += weights.bias(span.slots[slot].alternatives[alternative])
+            }
+        }
+        if changed {
+            let order = descending(span.pool.map(\.value))
+            span.pool = order.map { span.pool[$0] }
+            let ordinary = Set(span.ordinary)
+            span.ordinary = span.pool.map(\.text).filter(ordinary.contains)
+        }
+        return span
+    }
+
+    /// Learn from a correction: `chosen` was committed where `shown` came
+    /// first. Words that differ get a preference; when both candidates come
+    /// from the same reading, the pairs behind them move as in `ryu fit`.
+    /// Repeats until `chosen` comes first here or the rounds run out.
+    /// Returns whether it comes first; false also when it cannot be learned
+    /// (kana, katakana or English that no reading's pool holds).
+    @discardableResult
+    public func learn(readings: [String], left: String = "", right: String = "", shown: String, chosen: String) -> Bool {
+        guard let user, chosen != shown else { return false }
+        let params = user.params
+        for _ in 0..<params.rounds {
+            let ranking = Ranking(self, left: left, right: right)
+            let spans = ranked(readings, ranking)
+            guard let first = spans.lazy.compactMap(\.order.first).first else { return false }
+            if first.text == chosen { return true }
+            guard let gold = spans.firstIndex(where: { $0.order.contains { $0.text == chosen } }) else { return false }
+            let rival = spans.firstIndex { $0.order.first?.text == first.text } ?? 0
+            let wanted = spans[gold].order.first { $0.text == chosen }!
+            var pairs: [UInt64: Float] = [:]
+            var outside = Set<UInt64>()
+            if gold == rival, let scorer = ranking.scorer, let context = ranking.context {
+                for (sign, candidate) in [(Float(1), wanted), (-1, first)] {
+                    for pair in scorer.candidatePairs(candidate, context) {
+                        let key = UserWeights.pack(pair.a, pair.b, pair.k)
+                        pairs[key, default: 0] += sign * params.rate * scorer.params.multipliers[pair.k]
+                        if pair.outside { outside.insert(key) }
+                    }
+                }
+            }
+            pairs = pairs.filter { abs($0.value) > 1e-6 }
+            let step = pairs.keys.contains(where: outside.contains) ? params.wordStep : params.wordStepAlone
+            var words: [String: Float] = [:]
+            for word in wanted.words { words[UserWeights.key(word.reading, word.surface), default: 0] += step }
+            for word in first.words { words[UserWeights.key(word.reading, word.surface), default: 0] -= step }
+            words = words.filter { abs($0.value) > 1e-6 }
+            guard !words.isEmpty || !pairs.isEmpty else { return false }
+            user.add(pairs: pairs, words: words)
+        }
+        let ranking = Ranking(self, left: left, right: right)
+        return ranked(readings, ranking).lazy.compactMap(\.order.first).first?.text == chosen
+    }
+}
+
+extension Array where Element: Hashable {
+    func uniqued() -> [Element] {
+        var seen = Set<Element>()
+        return filter { seen.insert($0).inserted }
     }
 }

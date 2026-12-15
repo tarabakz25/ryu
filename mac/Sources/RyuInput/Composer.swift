@@ -59,7 +59,17 @@ public struct Composer: Sendable {
         public var candidates: [String]
         public var index: Int
         public var showsWindow: Bool
+        /// The readings the candidates convert; nil for F6–F10, which are not learned.
+        public var readings: [String]? = nil
         public var selected: String { candidates[index] }
+    }
+
+    /// A candidate committed in place of the first one, which live
+    /// conversion showed (or Enter would have committed): a correction to learn.
+    public struct Selection: Equatable, Sendable {
+        public var readings: [String]
+        public var shown: String
+        public var chosen: String
     }
 
     public static let pageSize = 9
@@ -84,6 +94,8 @@ public struct Composer: Sendable {
     public private(set) var kanaOnly = false
     public private(set) var conversion: Conversion?
     public private(set) var committed = ""
+    /// Corrections made since the host last took them.
+    public private(set) var selections: [Selection] = []
 
     public init() {}
 
@@ -115,11 +127,16 @@ public struct Composer: Sendable {
         return committed
     }
 
+    public mutating func takeSelections() -> [Selection] {
+        defer { selections = [] }
+        return selections
+    }
+
     /// Commit whatever is shown (the host is losing focus or the user clicked away).
     /// With `convert`, live text is converted again after the pending keys resolve.
     public mutating func commitAll(convert: (([String]) -> [String])? = nil) {
         if let conversion {
-            commit(conversion.selected)
+            commitConversion(conversion.index)
         } else if isComposing {
             if showsPreview, let convert {
                 commit(best(final: true, convert)?.text ?? buffer.kana)
@@ -212,6 +229,16 @@ public struct Composer: Sendable {
         cancel()
     }
 
+    /// Commit a candidate; one other than the first is kept as a correction.
+    private mutating func commitConversion(_ index: Int) {
+        guard let conversion else { return }
+        let chosen = conversion.candidates[index]
+        if let readings = conversion.readings, let shown = conversion.candidates.first, chosen != shown {
+            selections.append(Selection(readings: readings, shown: shown, chosen: chosen))
+        }
+        commit(chosen)
+    }
+
     /// `convert(readings)` returns ranked candidates for kana readings that the
     /// same keys may mean (`RomajiBuffer.readings`, the usual reading first).
     public mutating func handle(_ key: Key, convert: ([String]) -> [String]) -> Bool {
@@ -254,7 +281,7 @@ public struct Composer: Sendable {
             // While git still shows ぎt, the first row (git) is not shown yet: take it.
             let next = list.count > 1 && shown == list.first
             conversion = Conversion(candidates: list, index: next ? 1 : 0,
-                                    showsWindow: next || (shown != nil && list.count > 1))
+                                    showsWindow: next || (shown != nil && list.count > 1), readings: buffer.readings)
         case .enter:
             let text = showsPreview ? best(final: true, convert)?.text : nil
             buffer.flush()
@@ -292,16 +319,16 @@ public struct Composer: Sendable {
             current.showsWindow = current.candidates.count > 1
             conversion = current
         case .enter:
-            commit(current.selected)
+            commitConversion(current.index)
         case .escape, .backspace:
             conversion = nil
         case .text(let text):
             if current.showsWindow, let digit = Int(text), (1...Self.pageSize).contains(digit) {
                 let index = current.index / Self.pageSize * Self.pageSize + digit - 1
-                if index < current.candidates.count { commit(current.candidates[index]) }
+                if index < current.candidates.count { commitConversion(index) }
                 return true
             }
-            commit(current.selected)
+            commitConversion(current.index)
             buffer.type(text)
             refreshPreview(convert)
         case .left, .right, .tab, .control, .function, .eisu, .kana:

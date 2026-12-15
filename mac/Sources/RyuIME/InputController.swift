@@ -17,6 +17,9 @@ final class RyuInputController: IMKInputController {
     private var context: (left: String, right: String)?
     static let liveDefaultsKey = "liveConversion"
     static let suggestDefaultsKey = "showCandidatesWhileTyping"
+    static let learningDefaultsKey = "learning"
+    /// Consent to contribute the learned residuals. Nothing is sent yet.
+    static let contributeDefaultsKey = "contributeLearning"
     private static let contextLength = 128
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -35,6 +38,7 @@ final class RyuInputController: IMKInputController {
         if let client = sender as? IMKTextInput { finish(client) }
         CandidatePanel.shared.hide()
         recent = ""
+        Engine.shared.saveNow()
         super.deactivateServer(sender)
     }
 
@@ -97,6 +101,14 @@ final class RyuInputController: IMKInputController {
         UserDefaults.standard.object(forKey: suggestDefaultsKey) as? Bool ?? true
     }
 
+    static var learningEnabled: Bool {
+        UserDefaults.standard.object(forKey: learningDefaultsKey) as? Bool ?? true
+    }
+
+    static var contributeEnabled: Bool {
+        UserDefaults.standard.object(forKey: contributeDefaultsKey) as? Bool ?? false
+    }
+
     override func menu() -> NSMenu! {
         let menu = NSMenu()
         let live = NSMenuItem(title: "ライブ変換", action: #selector(toggleLive(_:)), keyEquivalent: "")
@@ -107,7 +119,31 @@ final class RyuInputController: IMKInputController {
         suggest.target = self
         suggest.state = Self.suggestEnabled ? .on : .off
         menu.addItem(suggest)
+        menu.addItem(.separator())
+        let learning = NSMenuItem(title: "学習する", action: #selector(toggleLearning(_:)), keyEquivalent: "")
+        learning.target = self
+        learning.state = Self.learningEnabled ? .on : .off
+        menu.addItem(learning)
+        let reset = NSMenuItem(title: "学習をリセット", action: #selector(resetLearning(_:)), keyEquivalent: "")
+        reset.target = self
+        menu.addItem(reset)
+        let contribute = NSMenuItem(title: "学習データの提供に協力する", action: #selector(toggleContribute(_:)), keyEquivalent: "")
+        contribute.target = self
+        contribute.state = Self.contributeEnabled ? .on : .off
+        menu.addItem(contribute)
         return menu
+    }
+
+    @objc func toggleLearning(_ sender: Any?) {
+        UserDefaults.standard.set(!Self.learningEnabled, forKey: Self.learningDefaultsKey)
+    }
+
+    @objc func resetLearning(_ sender: Any?) {
+        Engine.shared.resetLearning()
+    }
+
+    @objc func toggleContribute(_ sender: Any?) {
+        UserDefaults.standard.set(!Self.contributeEnabled, forKey: Self.contributeDefaultsKey)
     }
 
     @objc func toggleSuggest(_ sender: Any?) {
@@ -123,6 +159,14 @@ final class RyuInputController: IMKInputController {
     }
 
     private func render(_ client: IMKTextInput) {
+        // Learn with the surroundings the candidates were ranked with, before
+        // the committed text joins them.
+        let selections = composer.takeSelections()
+        if Self.learningEnabled, let context {
+            for selection in selections {
+                Engine.shared.learn(selection, left: context.left, right: context.right)
+            }
+        }
         let committed = composer.takeCommitted()
         let notFound = NSRange(location: NSNotFound, length: NSNotFound)
         if !committed.isEmpty {

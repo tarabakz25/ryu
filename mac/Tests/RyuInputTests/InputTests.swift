@@ -353,3 +353,48 @@ func readings(_ keys: String) -> [String] {
     press(&composer, .enter)
     #expect(composer.takeCommitted() == "反映")
 }
+
+// MARK: corrections to learn
+
+@Test func choosingAnotherCandidateIsACorrection() {
+    var composer = Composer()
+    press(&composer, .text("kanji"), .space)
+    #expect(composer.marked == "感じ")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "感じ")
+    #expect(composer.takeSelections() == [Composer.Selection(readings: ["かんじ"], shown: "漢字", chosen: "感じ")])
+    #expect(composer.takeSelections().isEmpty)
+}
+
+@Test func everyWayOfCommittingRecordsTheCorrection() {
+    var digit = Composer()
+    press(&digit, .text("kanji"), .space, .text("3"))
+    #expect(digit.takeSelections().map(\.chosen) == ["幹事"])
+    var typing = Composer()
+    press(&typing, .text("kanji"), .space, .text("w"))
+    #expect(typing.takeSelections().map(\.chosen) == ["感じ"])
+    var focus = Composer()
+    press(&focus, .text("kanji"), .space)
+    focus.commitAll(convert: fakeConvert)
+    #expect(focus.takeSelections().map(\.chosen) == ["感じ"])
+    var classicSecond = classic()
+    press(&classicSecond, .text("kanji"), .space, .space, .enter)
+    #expect(classicSecond.takeSelections().map(\.shown) == ["漢字"])
+}
+
+@Test func theFirstCandidateAndTransformsAreNotLearned() {
+    var first = Composer()
+    press(&first, .text("kanji"), .enter)
+    #expect(first.takeSelections().isEmpty)
+    var back = Composer()
+    press(&back, .text("kanji"), .space, .up, .enter)
+    #expect(back.takeCommitted() == "漢字")
+    #expect(back.takeSelections().isEmpty)
+    var transform = Composer()
+    press(&transform, .text("kanji"), .function(7), .enter)
+    #expect(transform.takeCommitted() == "カンジ")
+    #expect(transform.takeSelections().isEmpty)
+    var escape = Composer()
+    press(&escape, .text("kanji"), .space, .escape, .escape)
+    #expect(escape.takeSelections().isEmpty)
+}

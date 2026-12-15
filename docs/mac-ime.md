@@ -84,10 +84,56 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 
 **入れていないもの（v1）**
 - 文節の区切り直し
-- 個人の学習
 - 予測変換
 - 英語と英語が続き、後ろの語がローマ字で読める場合（`dockerfile` → Dockerふぃぇ。`dockerFile` と打てば英語）
 - 入力中のカーソル移動
+
+## 学習（候補を選び直した時）
+
+ライブ変換で出た1位をやめて、Space で2位以下を選んで確定した時だけ学習します。1位をそのまま確定した時は何もしません。
+- 確定の仕方は問いません：Enter、数字、続けて打つ、アプリを切り替える。
+- ライブ変換を切っている時も、1回目の Space で出た1位をやめて別の候補を選べば同じです。
+- かな・カタカナ・英語の候補や、F6〜F10 で変えたものは、読みの候補に無いので学習しません。
+
+**学習の中身**
+
+学習の結果は、同梱の表と辞書には手を加えず、差分（残差）として別に持ちます。
+
+| 層 | 中身 | 効く場面 |
+|---|---|---|
+| 文脈の残差 | 表の値 `T[a,b,k]` に足す補正。`ryu fit` と同じく、選んだ候補の点数を作る組を `rate·m[k]` 上げ、出ていた1位の組を同じだけ下げる（共通の組は打ち消し合う） | 同じような前後の文で、同じ読みを打った時 |
+| 語の好み | 辞書の語（読み＋表記）の値に足す補正。選んだ候補にだけある語を上げ、1位にだけある語を下げる | 文脈が無い時、読みの違う候補（`kinnen` の禁煙）を選んだ時 |
+
+- 1回の訂正では、同じ文脈で選んだ候補が1位になるまで、最大6回まで更新します。2回目以降は、その時点の1位を相手にします。
+- 文脈の組が動く時は、語の好みの1歩を 0.1 nat と小さくし、文脈の組（rate 1.0）で決めます。こうしないと、同じ読みを別の文脈で逆に選び直した時に、前の学習が消えてしまいます（「空」の後は気の、「森」の後は木の、をどちらも覚えられる。`contextKeepsTwoCorrectionsApart`）。
+- 文脈の組が動かない時は、語の好みを 1.0 nat ずつ動かします。
+- 後で元の候補を選び直せば、同じ規則で逆向きに戻ります。
+- 上限：残差 ±3.9、語の好み ±15 nat。組が10万を超えたら、絶対値の小さいものから捨てます。
+- 値は `LearningParams`（`Sources/RyuKit/Learning.swift`）にまとめてあります。
+
+学習が空の時は、並べ替えは前とビット単位で同じです（残差が無い組は元の式のまま計算）。変換1回ごとに残差のスナップショットを1回だけ取るので、組を引くたびにロックを取ることはありません。
+
+**保存（`~/Library/Application Support/Ryu/learning.ryu`、形式 `RYUUSER1`）**
+
+| 部分 | 中身 |
+|---|---|
+| 語の一覧 | 使った語の表記と読み（UTF-8 のバイト順。長さは varint） |
+| 組 | （一覧の位置 a, b, 距離区分 k）をキー順に並べ、差分を varint にする。値は i8（目盛り 1/32） |
+| 語の好み | 読みと表記の位置（varint）、値は i8（目盛り 1/8） |
+| 末尾 | SHA-256 |
+
+- 表の ID ではなく語の表記で持つので、表を作り直しても、読み込む時に今の語彙の ID に引き直せます。表に無くなった語の組は捨てます。
+- 目盛り1つ分より小さい残差は保存しません。
+- **文・語の並び・時刻は保存しません。** 中身は `ryu-mac learning-dump learning.ryu` で全部見られます。
+- 実際の表で「今日は朝から」＋`sentakusuru` を1回訂正した時は、組10個・語2つで130バイトでした。
+- 最後の訂正から5秒後と、入力ソースを切り替えた時に、別スレッドでアトミックに書きます。
+- 読めないファイル（壊れている、形式が違う）があった時は、学習をメモリ内だけで行い、そのファイルは上書きしません。
+- 表が無い時は、学習も保存もしません。
+
+**メニュー**
+- 「学習する」（既定オン）
+- 「学習をリセット」（メモリとファイルの両方を消す）
+- 「学習データの提供に協力する」（既定オフ）：今は同意を記録するだけで、何も送りません。送り先と匿名化の方針を決めたら、別の変更でこのファイルをそのまま送ります（表のバージョンに依存しない形にしてあるのはそのため）。
 
 ## Rust との一致（2026-12-15）
 
@@ -106,7 +152,7 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 | 項目 | 値 |
 |---|---|
 | 読み込み（辞書＋表、SHA-256 の検証込み） | 40〜120ms |
-| 読みから並べ替えまで（validation） | p50 0.14ms・p95 0.21ms |
+| 読みから並べ替えまで（validation） | p50 0.14ms・p95 0.21ms（2026-12-15 に測り直すと、学習を入れる前後どちらも p50 0.16ms・p95 0.25〜0.28ms） |
 | 50文字の読み | 約1ms |
 | 記録済みのプールを並べ替えるだけ | p50 約100µs（Rust は 20µs） |
 
@@ -127,12 +173,13 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 ## 検証の手順
 
 ```sh
-cd mac && swift test                               # エンジン14件・入力26件
+cd mac && swift test                               # エンジン21件・入力29件
 .build/release/ryu-mac build-dict ../data/mozc dist/ryu.dict
 .build/release/ryu-mac record --dict dist/ryu.dict --out /tmp/swift.jsonl ../data/cases/validation.jsonl
 ../target/release/ryu record --dict ../data/mozc --out /tmp/rust.jsonl ../data/cases/validation.jsonl
 uv run --project ../python python ../python/compare_records.py /tmp/rust.jsonl /tmp/swift.jsonl
 .build/release/ryu-mac rank --table T --params P --predictions /tmp/s.jsonl CASES
 ../target/release/ryu eval --table T --params P --predictions /tmp/r.jsonl CASES
-dist/Ryu.app/Contents/MacOS/Ryu --self-test        # 同梱物の読み込み、文脈で「洗濯する／選択する」が変わること、react → React
+dist/Ryu.app/Contents/MacOS/Ryu --self-test        # 同梱物の読み込み、文脈で「洗濯する／選択する」が変わること、react → React、2位を選ぶと次は1位になること（学習はメモリ内だけ）
+.build/release/ryu-mac learning-dump ~/Library/Application\ Support/Ryu/learning.ryu   # 学習ファイルの中身
 ```
