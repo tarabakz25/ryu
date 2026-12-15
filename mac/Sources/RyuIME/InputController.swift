@@ -1,0 +1,139 @@
+import AppKit
+import InputMethodKit
+import RyuInput
+import RyuKit
+
+/// One controller per client session. All callbacks arrive on the main thread.
+@objc(RyuInputController)
+final class RyuInputController: IMKInputController {
+    private var composer = Composer()
+    /// Text this input method committed recently, kept only in memory. Used as
+    /// the left context when the client cannot return its own text.
+    private var recent = ""
+    /// Whether the client currently shows our marked text.
+    private var showingMarked = false
+    /// Surroundings read once per composition: live conversion converts on
+    /// every key, and the text around the marked range does not change meanwhile.
+    private var context: (left: String, right: String)?
+    static let liveDefaultsKey = "liveConversion"
+    private static let contextLength = 128
+
+    override func recognizedEvents(_ sender: Any!) -> Int {
+        Int(NSEvent.EventTypeMask.keyDown.rawValue)
+    }
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        composer.mode = .japanese
+        composer.live = Self.liveEnabled
+        recent = ""
+    }
+
+    override func deactivateServer(_ sender: Any!) {
+        if let client = sender as? IMKTextInput { finish(client) }
+        CandidatePanel.shared.hide()
+        recent = ""
+        super.deactivateServer(sender)
+    }
+
+    override func commitComposition(_ sender: Any!) {
+        guard let client = sender as? IMKTextInput else { return }
+        finish(client)
+    }
+
+    override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
+        guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        guard let key = Key(event) else {
+            // A shortcut (⌘C, ⌥…) acts on committed text: commit first, then let it through.
+            if composer.isComposing || composer.conversion != nil { finish(client) }
+            return false
+        }
+        let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
+        render(client)
+        return handled
+    }
+
+    // MARK: conversion
+
+    private func convert(_ reading: String, client: IMKTextInput) -> [String] {
+        guard let converter = Engine.shared.converter else { return [] }
+        let context = self.context ?? surroundings(client)
+        self.context = context
+        return converter.convert(reading, left: context.left, right: context.right)
+    }
+
+    /// Up to 128 characters on each side of the composition.
+    private func surroundings(_ client: IMKTextInput) -> (String, String) {
+        let marked = client.markedRange()
+        let anchor = marked.location != NSNotFound ? marked : client.selectedRange()
+        guard anchor.location != NSNotFound else { return (recent, "") }
+        let start = max(0, anchor.location - Self.contextLength)
+        let left = anchor.location == 0 ? ""
+            : client.attributedSubstring(from: NSRange(location: start, length: anchor.location - start))?.string
+        let end = anchor.location + anchor.length
+        let available = max(0, client.length() - end)
+        let right = available == 0 ? ""
+            : client.attributedSubstring(from: NSRange(location: end, length: min(available, Self.contextLength)))?.string
+        return (left ?? recent, right ?? "")
+    }
+
+    // MARK: drawing
+
+    private func finish(_ client: IMKTextInput) {
+        composer.commitAll { reading in self.convert(reading, client: client) }
+        render(client)
+    }
+
+    // MARK: menu
+
+    static var liveEnabled: Bool {
+        UserDefaults.standard.object(forKey: liveDefaultsKey) as? Bool ?? true
+    }
+
+    override func menu() -> NSMenu! {
+        let menu = NSMenu()
+        let item = NSMenuItem(title: "ライブ変換", action: #selector(toggleLive(_:)), keyEquivalent: "")
+        item.target = self
+        item.state = Self.liveEnabled ? .on : .off
+        menu.addItem(item)
+        return menu
+    }
+
+    @objc func toggleLive(_ sender: Any?) {
+        let enabled = !Self.liveEnabled
+        UserDefaults.standard.set(enabled, forKey: Self.liveDefaultsKey)
+        composer.live = enabled
+    }
+
+    private func render(_ client: IMKTextInput) {
+        let committed = composer.takeCommitted()
+        let notFound = NSRange(location: NSNotFound, length: NSNotFound)
+        if !committed.isEmpty {
+            client.insertText(committed, replacementRange: notFound)
+            recent = String((recent + committed).suffix(Self.contextLength))
+            // Typing on after a commit starts the next composition right behind it.
+            if let cached = context {
+                context = (String((cached.left + committed).suffix(Self.contextLength)), cached.right)
+            }
+        }
+        let marked = composer.marked
+        if !marked.isEmpty || (showingMarked && committed.isEmpty) {
+            let style = composer.conversion == nil ? NSUnderlineStyle.single : NSUnderlineStyle.thick
+            let text = NSAttributedString(string: marked, attributes: [
+                .underlineStyle: style.rawValue,
+                .markedClauseSegment: 0,
+            ])
+            client.setMarkedText(text, selectionRange: NSRange(location: (marked as NSString).length, length: 0),
+                                 replacementRange: notFound)
+        }
+        showingMarked = !marked.isEmpty
+        if !composer.isComposing && composer.conversion == nil { context = nil }
+        if let page = composer.page, let total = composer.conversion?.candidates.count {
+            var line = NSRect.zero
+            client.attributes(forCharacterIndex: 0, lineHeightRectangle: &line)
+            CandidatePanel.shared.show(page.candidates, selected: page.selected, first: page.first, total: total, below: line)
+        } else {
+            CandidatePanel.shared.hide()
+        }
+    }
+}

@@ -16,6 +16,7 @@ bucket: 1 / 2 / 3 / 4–5 / 6–8 / 9–16
 | `crates/ryu-core` | 語彙・分割器・表の形式・枠の推定と候補の並べ替え（実行時もこれを使う） |
 | `crates/ryu-cli` | `ryu` コマンド：vocab / count / merge / table / prune / inspect / query / eval / tune / train / fit |
 | `python/` | コーパス取得、同音語集合、語彙の頻度、評価ケースの記録（uv） |
+| `mac/` | Swift 版：同じ変換器（Mozc ラティス＋表の並べ替え）と macOS の IME（[docs/mac-ime.md](docs/mac-ime.md)） |
 | `scripts/sweep-table.sh` | 表のパラメータを総当たりし、dev で調整して dev / validation を表示 |
 | `data/`（git 管理外） | コーパス・中間ファイル・表・評価ケース |
 
@@ -115,8 +116,19 @@ uv run --project python python python/dump_cases.py --source data/cases/edu400k-
 
 結果と、どちらを採用したかは `docs/design.md` の「再学習」にあります。
 
+## Mac の IME（Swift）
+
+```sh
+mac/scripts/build-app.sh     # 辞書を data/mozc から作り、表と params を同梱して mac/dist/Ryu.app を作る
+mac/scripts/install.sh       # ~/Library/Input Methods へ。入力ソースの選択は変えない
+mac/scripts/restart.sh       # 入れ直した後、動いている古いものを止める
+```
+
+システム設定 → キーボード → テキスト入力 → 編集 → ＋ → 日本語 → Ryu で追加します。設計・操作・Rust との一致の確かめ方は [docs/mac-ime.md](docs/mac-ime.md) にあります。
+
 ## テスト
 
 ```sh
 cargo test --workspace
+(cd mac && swift test)
 ```

@@ -129,6 +129,9 @@ enum Command {
         /// Write every case the table gets wrong, with the kind of error.
         #[arg(long)]
         errors: Option<PathBuf>,
+        /// Write the table's first candidate for every case (id, table).
+        #[arg(long)]
+        predictions: Option<PathBuf>,
         /// Print the full JSON report instead of the percentage table.
         #[arg(long)]
         json: bool,
@@ -256,14 +259,14 @@ fn main() -> Result<()> {
             let scorer = Scorer::new(&table, eval::load_params(params.as_deref())?);
             query(&scorer, &left, &right, &cands)
         }
-        Command::Eval { table, params, set, differences, errors, json, cases } => {
+        Command::Eval { table, params, set, differences, errors, predictions, json, cases } => {
             let table = PairTable::load(&table)?;
             let scorer = Scorer::new(&table, eval::load_params(params.as_deref())?);
             let mut cases = eval::load(&cases)?;
             if !set.is_empty() {
                 cases.retain(|c| set.contains(&c.case.set));
             }
-            let report = eval::evaluate(&scorer, &cases, differences.as_deref(), errors.as_deref())?;
+            let report = eval::evaluate(&scorer, &cases, differences.as_deref(), errors.as_deref(), predictions.as_deref())?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {

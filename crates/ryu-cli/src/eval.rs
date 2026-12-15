@@ -338,6 +338,7 @@ pub fn evaluate(
     cases: &[Prepared],
     differences: Option<&Path>,
     errors: Option<&Path>,
+    predictions: Option<&Path>,
 ) -> Result<serde_json::Value> {
     let mut by_set: BTreeMap<String, Tally> = BTreeMap::new();
     let mut by_kind: BTreeMap<String, Tally> = BTreeMap::new();
@@ -345,6 +346,7 @@ pub fn evaluate(
     let (mut alternatives, mut covered) = (0usize, 0usize);
     let mut diffs = Vec::new();
     let mut wrong = Vec::new();
+    let mut predicted = Vec::new();
     let mut error_kinds: BTreeMap<String, BTreeMap<&str, usize>> = BTreeMap::new();
     for prepared in cases {
         let case = &prepared.case;
@@ -357,6 +359,9 @@ pub fn evaluate(
         let started = Instant::now();
         let choice = table_choice(scorer, prepared);
         times.push(started.elapsed().as_secs_f64() * 1e6);
+        if predictions.is_some() {
+            predicted.push(serde_json::json!({"id": case.id, "table": choice}).to_string());
+        }
         let simhash = recorded(prepared, |s| &s.mood);
         let reachable = hit(choice.as_ref(), &case.expected)
             || (case.layout.is_none()
@@ -403,6 +408,9 @@ pub fn evaluate(
     if let Some(path) = differences {
         let lines: Vec<String> = diffs.iter().map(|d| d.to_string()).collect();
         fs::write(path, lines.join("\n") + "\n")?;
+    }
+    if let Some(path) = predictions {
+        fs::write(path, predicted.join("\n") + "\n")?;
     }
     if let Some(path) = errors {
         let lines: Vec<String> = wrong.iter().map(|d| d.to_string()).collect();
