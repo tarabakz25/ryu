@@ -3,6 +3,7 @@
 
 pub mod binio;
 pub mod bucket;
+pub mod lattice;
 pub mod normalize;
 pub mod resolve;
 pub mod table;

@@ -76,6 +76,18 @@ JSON で欲しい時は `--json` を付けます。ファイルに書き出す�
 - `--differences`：SimHash と表の結果が分かれたケース
 - `--errors`：表が間違えたケースすべて
 
+### Rust 版の変換器で記録する（macOS なしで、advent でも動く）
+
+```sh
+# Mozc OSS 辞書を data/mozc/ に置く（dictionary00..09.txt, connection_single_column.txt, id.def）
+./target/release/ryu convert せんたくきにいれる          # N-best と同音語の枠を表示
+./target/release/ryu record --out data/cases-rust/dev.jsonl data/cases/dev.jsonl   # 記録済みケースの読みから作り直す
+./target/release/ryu record --out data/cases-rust/edu400k.jsonl data/cases/edu400k-source.jsonl
+./target/release/ryu eval --table data/table.ryu --params data/params-rust.json data/cases-rust/validation.jsonl
+```
+
+Swift 版との違いと、使い分けは `docs/design.md` の「Rust 版の変換器」にあります。
+
 ### 間違えたところで表を直す
 
 ```sh

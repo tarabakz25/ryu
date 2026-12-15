@@ -1,6 +1,7 @@
 mod build;
 mod count;
 mod eval;
+mod record;
 mod train;
 
 use anyhow::{Result, bail};
@@ -165,6 +166,24 @@ enum Command {
         min_new: f32,
         corpus: Vec<PathBuf>,
     },
+    /// Record cases with the Rust (Mozc dictionary) converter instead of my-ime's Swift helper.
+    Record {
+        /// Mozc dictionary_oss directory (dictionary00..09.txt, connection_single_column.txt, id.def).
+        #[arg(long, default_value = "data/mozc")]
+        dict: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        /// Case sources (make_cases.py output or recorded cases; their spans are ignored).
+        sources: Vec<PathBuf>,
+    },
+    /// Convert one reading with the Rust converter and print the N-best and slots.
+    Convert {
+        #[arg(long, default_value = "data/mozc")]
+        dict: PathBuf,
+        #[arg(long, default_value_t = 8)]
+        n: usize,
+        reading: String,
+    },
     /// Corrections learned on one set of recorded cases (dev); check them on
     /// another (validation).
     Fit {
@@ -283,6 +302,21 @@ fn main() -> Result<()> {
                 min_new,
             };
             train::train(&table, params, &homophones, &corpus, &options, &out)
+        }
+        Command::Record { dict, out, sources } => {
+            let started = std::time::Instant::now();
+            let dictionary = ryu_core::lattice::Dictionary::load(&dict)?;
+            eprintln!("dictionary: {} entries in {:.1}s", dictionary.len(), started.elapsed().as_secs_f64());
+            record::record(&dictionary, &sources, &out)
+        }
+        Command::Convert { dict, n, reading } => {
+            let dictionary = ryu_core::lattice::Dictionary::load(&dict)?;
+            for path in dictionary.convert(&reading, n) {
+                let words: Vec<String> = path.nodes.iter().map(|w| format!("{}/{}", w.surface, w.cost)).collect();
+                println!("{:>6}  {}  [{}]", path.cost, path.text(), words.join(" "));
+            }
+            println!("{}", record::span(&dictionary, &reading, "", "")["slots"]);
+            Ok(())
         }
         Command::Fit { table, params, set, epochs, rate, min_support, out, cases } => {
             let table = PairTable::load(&table)?;

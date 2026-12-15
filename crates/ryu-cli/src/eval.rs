@@ -265,6 +265,8 @@ pub struct Tally {
     pub dictionary: usize,
     pub simhash: usize,
     pub simhash_final: usize,
+    /// Cases with a recorded SimHash order (none for `ryu record` cases).
+    pub with_mood: usize,
     pub engine: usize,
     pub table: usize,
     /// Expected answer appears in a single span's pool or recorded results.
@@ -316,12 +318,13 @@ pub fn summary(report: &serde_json::Value) -> String {
         for (name, tally) in map {
             let cases = tally["cases"].as_u64().unwrap_or(0) as usize;
             let cell = |field: &str| format!("{:.1}%", percent(tally[field].as_u64().unwrap_or(0) as usize, cases));
+            let simhash = if tally["with_mood"].as_u64().unwrap_or(0) == 0 { "-".to_string() } else { cell("simhash") };
             out.push_str(&format!(
                 "{:<22}{:>7}{:>10}{:>10}{:>10}{:>10}\n",
                 name,
                 cases,
                 cell("dictionary"),
-                cell("simhash"),
+                simhash,
                 cell("table"),
                 cell("reachable")
             ));
@@ -374,6 +377,7 @@ pub fn evaluate(
             tally.dictionary += outcome[0] as usize;
             tally.simhash += outcome[1] as usize;
             tally.simhash_final += outcome[2] as usize;
+            tally.with_mood += case.spans.iter().any(|s| !s.mood.is_empty()) as usize;
             tally.engine += outcome[3] as usize;
             tally.table += outcome[4] as usize;
             tally.reachable += reachable as usize;
