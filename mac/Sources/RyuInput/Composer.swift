@@ -83,6 +83,10 @@ public struct Composer: Sendable {
     public var suggests = true
     /// English words that may stay as typed; nil converts everything as romaji.
     public var lexicon: EnglishLexicon?
+    /// What `, . ! ?` become. Symbols already typed keep theirs.
+    public var style = SymbolStyle.standard {
+        didSet { buffer.style = style }
+    }
     public private(set) var buffer = RomajiBuffer()
     /// Best conversion of what is typed, kept current while composing.
     public private(set) var preview: String?
@@ -142,7 +146,7 @@ public struct Composer: Sendable {
                 commit(best(final: true, convert)?.text ?? buffer.kana)
             } else if showsPreview, let preview {
                 // No converter here: keep the shown conversion, resolve only the pending keys.
-                var tail = RomajiBuffer()
+                var tail = RomajiBuffer(style: style)
                 tail.type(previewTail)
                 tail.flush()
                 commit(preview + tail.kana)
@@ -154,7 +158,7 @@ public struct Composer: Sendable {
     }
 
     public mutating func cancel() {
-        buffer = RomajiBuffer()
+        buffer = RomajiBuffer(style: style)
         conversion = nil
         preview = nil
         previewTail = ""
@@ -169,7 +173,7 @@ public struct Composer: Sendable {
     private func best(final: Bool, _ convert: ([String]) -> [String]) -> (text: String, tail: String)? {
         var buffer = self.buffer
         if final { buffer.flush() }
-        if let pieces = lexicon?.split(buffer.keys, final: final) {
+        if let pieces = lexicon?.split(buffer.keys, final: final, style: style) {
             var text = ""
             var tail = ""
             for (index, piece) in pieces.enumerated() {

@@ -37,8 +37,9 @@ extension MozcDictionary {
         return content && Self.hasKanji(node.surface)
     }
 
-    public func span(_ reading: String) -> Span {
-        let paths = convert(reading, limit: Self.candidates)
+    /// `user`: registered words, which join the lattice and the slots.
+    public func span(_ reading: String, user: UserWords = .empty) -> Span {
+        let paths = convert(reading, limit: Self.candidates, user: user)
         let ordinary = paths.map(\.text)
         var pool = paths.map { Candidate(text: $0.text, words: $0.nodes.map(Self.word), value: Self.value($0.cost)) }
         var slots: [[Node]] = []
@@ -55,6 +56,14 @@ extension MozcDictionary {
                            !alternatives.contains(where: { $0.surface == entry.surface }) {
                             alternatives.append(Node(surface: entry.surface, reading: node.reading,
                                                      lid: entry.lid, rid: entry.rid, cost: Int32(entry.cost)))
+                        }
+                    }
+                    for word in user.entries(node.reading) {
+                        if alternatives.count >= Self.alternatives { break }
+                        let id = id(for: word.pos)
+                        if id == node.lid, id == node.rid, !alternatives.contains(where: { $0.surface == word.surface }) {
+                            alternatives.append(Node(surface: word.surface, reading: node.reading,
+                                                     lid: id, rid: id, cost: userCost(node.reading)))
                         }
                     }
                 }
@@ -83,16 +92,20 @@ extension MozcDictionary {
 /// The whole engine: dictionary candidates ranked by the pair table using the
 /// text around the cursor. Without a table, the dictionary order stands.
 /// With a user model, its residuals take part in every conversion and
-/// `learn` adds to them.
+/// `learn` adds to them. With a user dictionary, registered words join the
+/// lattice, and one whose reading is the whole reading comes first.
 public final class Converter: Sendable {
     public let dictionary: MozcDictionary
     public let scorer: Scorer?
     public let user: UserModel?
+    public let userDictionary: UserDictionary?
 
-    public init(dictionary: MozcDictionary, scorer: Scorer?, user: UserModel? = nil) {
+    public init(dictionary: MozcDictionary, scorer: Scorer?, user: UserModel? = nil,
+                userDictionary: UserDictionary? = nil) {
         self.dictionary = dictionary
         self.scorer = scorer
         self.user = user
+        self.userDictionary = userDictionary
     }
 
     public convenience init(dictionary: URL, table: URL?, params: URL?) throws {
@@ -108,18 +121,25 @@ public final class Converter: Sendable {
     /// Candidates for keys that may mean several readings (hannei: はんねい or
     /// はんえい). The reading whose best path the dictionary finds cheapest
     /// (with the user's word preferences) comes first; the others' candidates follow.
+    /// Words registered with one of the readings as a whole come first, in
+    /// the order registered.
     public func convert(readings: [String], left: String = "", right: String = "") -> [String] {
-        ranked(readings, Ranking(self, left: left, right: right)).flatMap { $0.order.map(\.text) }.uniqued()
+        let ranking = Ranking(self, left: left, right: right)
+        let ranked = ranked(readings, ranking).flatMap { $0.order.map(\.text) }
+        let registered = readings.flatMap { ranking.words.entries($0).map(\.surface) }
+        return (registered + ranked).uniqued()
     }
 
     /// One conversion's scorer (with a snapshot of the user's residuals) and context.
     struct Ranking {
         let scorer: Scorer?
         let weights: UserWeights
+        let words: UserWords
         let context: Context?
 
         init(_ converter: Converter, left: String, right: String) {
             weights = converter.user?.snapshot ?? UserWeights()
+            words = converter.userDictionary?.snapshot ?? .empty
             var scorer = converter.scorer
             scorer?.user = weights
             self.scorer = scorer
@@ -129,7 +149,7 @@ public final class Converter: Sendable {
 
     /// Each reading's pool (with the joint choice) in rank order, readings ordered.
     func ranked(_ readings: [String], _ ranking: Ranking) -> [(span: Span, order: [Candidate])] {
-        let spans = readings.map { prefer(dictionary.span($0), ranking.weights) }
+        let spans = readings.map { prefer(dictionary.span($0, user: ranking.words), ranking.weights) }
         let value = { (span: Span) in span.pool.first?.value ?? -.infinity }
         let order = spans.indices.sorted { a, b in
             value(spans[a]) != value(spans[b]) ? value(spans[a]) > value(spans[b]) : a < b

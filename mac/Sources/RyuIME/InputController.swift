@@ -15,11 +15,6 @@ final class RyuInputController: IMKInputController {
     /// Surroundings read once per composition: live conversion converts on
     /// every key, and the text around the marked range does not change meanwhile.
     private var context: (left: String, right: String)?
-    static let liveDefaultsKey = "liveConversion"
-    static let suggestDefaultsKey = "showCandidatesWhileTyping"
-    static let learningDefaultsKey = "learning"
-    /// Consent to contribute the learned residuals. Nothing is sent yet.
-    static let contributeDefaultsKey = "contributeLearning"
     private static let contextLength = 128
 
     override func recognizedEvents(_ sender: Any!) -> Int {
@@ -29,8 +24,7 @@ final class RyuInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         composer.mode = .japanese
-        composer.live = Self.liveEnabled
-        composer.suggests = Self.suggestEnabled
+        applyPreferences()
         recent = ""
     }
 
@@ -55,9 +49,18 @@ final class RyuInputController: IMKInputController {
             return false
         }
         if composer.lexicon == nil { composer.lexicon = Engine.shared.lexicon }
+        applyPreferences()
         let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
         render(client)
         return handled
+    }
+
+    /// The preferences window may have changed them since the last key.
+    private func applyPreferences() {
+        composer.live = Preferences.live
+        composer.suggests = Preferences.suggest
+        let style = Preferences.symbolStyle
+        if composer.style != style { composer.style = style }
     }
 
     // MARK: conversion
@@ -93,49 +96,50 @@ final class RyuInputController: IMKInputController {
 
     // MARK: menu
 
-    static var liveEnabled: Bool {
-        UserDefaults.standard.object(forKey: liveDefaultsKey) as? Bool ?? true
-    }
-
-    static var suggestEnabled: Bool {
-        UserDefaults.standard.object(forKey: suggestDefaultsKey) as? Bool ?? true
-    }
-
-    static var learningEnabled: Bool {
-        UserDefaults.standard.object(forKey: learningDefaultsKey) as? Bool ?? true
-    }
-
-    static var contributeEnabled: Bool {
-        UserDefaults.standard.object(forKey: contributeDefaultsKey) as? Bool ?? false
-    }
-
     override func menu() -> NSMenu! {
         let menu = NSMenu()
-        let live = NSMenuItem(title: "ライブ変換", action: #selector(toggleLive(_:)), keyEquivalent: "")
-        live.target = self
-        live.state = Self.liveEnabled ? .on : .off
-        menu.addItem(live)
-        let suggest = NSMenuItem(title: "入力中も候補を表示", action: #selector(toggleSuggest(_:)), keyEquivalent: "")
-        suggest.target = self
-        suggest.state = Self.suggestEnabled ? .on : .off
-        menu.addItem(suggest)
+        func item(_ title: String, _ action: Selector, on: Bool? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            if let on { item.state = on ? .on : .off }
+            menu.addItem(item)
+        }
+        item("環境設定…", #selector(showPreferences(_:)))
+        item("ユーザー辞書…", #selector(showDictionary(_:)))
+        item("単語登録…", #selector(registerWord(_:)))
         menu.addItem(.separator())
-        let learning = NSMenuItem(title: "学習する", action: #selector(toggleLearning(_:)), keyEquivalent: "")
-        learning.target = self
-        learning.state = Self.learningEnabled ? .on : .off
-        menu.addItem(learning)
-        let reset = NSMenuItem(title: "学習をリセット", action: #selector(resetLearning(_:)), keyEquivalent: "")
-        reset.target = self
-        menu.addItem(reset)
-        let contribute = NSMenuItem(title: "学習データの提供に協力する", action: #selector(toggleContribute(_:)), keyEquivalent: "")
-        contribute.target = self
-        contribute.state = Self.contributeEnabled ? .on : .off
-        menu.addItem(contribute)
+        item("ライブ変換", #selector(toggleLive(_:)), on: Preferences.live)
+        item("入力中も候補を表示", #selector(toggleSuggest(_:)), on: Preferences.suggest)
+        menu.addItem(.separator())
+        item("学習する", #selector(toggleLearning(_:)), on: Preferences.learning)
+        item("学習をリセット", #selector(resetLearning(_:)))
+        item("学習データの提供に協力する", #selector(toggleContribute(_:)), on: Preferences.contribute)
         return menu
     }
 
+    @objc override func showPreferences(_ sender: Any?) {
+        PreferencesWindow.shared.show(.general)
+    }
+
+    @objc func showDictionary(_ sender: Any?) {
+        PreferencesWindow.shared.show(.dictionary)
+    }
+
+    /// Opens the dictionary with a new word holding the client's selection.
+    @objc func registerWord(_ sender: Any?) {
+        var selected = ""
+        if let client = client() {
+            let range = client.selectedRange()
+            if range.location != NSNotFound, (1...64).contains(range.length) {
+                selected = client.attributedSubstring(from: range)?.string ?? ""
+            }
+        }
+        if composer.isComposing || composer.conversion != nil, let client = client() { finish(client) }
+        PreferencesWindow.shared.show(.dictionary, register: selected.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     @objc func toggleLearning(_ sender: Any?) {
-        UserDefaults.standard.set(!Self.learningEnabled, forKey: Self.learningDefaultsKey)
+        Preferences.learning.toggle()
     }
 
     @objc func resetLearning(_ sender: Any?) {
@@ -143,26 +147,24 @@ final class RyuInputController: IMKInputController {
     }
 
     @objc func toggleContribute(_ sender: Any?) {
-        UserDefaults.standard.set(!Self.contributeEnabled, forKey: Self.contributeDefaultsKey)
+        Preferences.contribute.toggle()
     }
 
     @objc func toggleSuggest(_ sender: Any?) {
-        let enabled = !Self.suggestEnabled
-        UserDefaults.standard.set(enabled, forKey: Self.suggestDefaultsKey)
-        composer.suggests = enabled
+        Preferences.suggest.toggle()
+        composer.suggests = Preferences.suggest
     }
 
     @objc func toggleLive(_ sender: Any?) {
-        let enabled = !Self.liveEnabled
-        UserDefaults.standard.set(enabled, forKey: Self.liveDefaultsKey)
-        composer.live = enabled
+        Preferences.live.toggle()
+        composer.live = Preferences.live
     }
 
     private func render(_ client: IMKTextInput) {
         // Learn with the surroundings the candidates were ranked with, before
         // the committed text joins them.
         let selections = composer.takeSelections()
-        if Self.learningEnabled, let context {
+        if Preferences.learning, let context {
             for selection in selections {
                 Engine.shared.learn(selection, left: context.left, right: context.right)
             }

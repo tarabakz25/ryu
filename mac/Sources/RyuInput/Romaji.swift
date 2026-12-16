@@ -1,3 +1,57 @@
+/// How `, . ! ?` are typed (環境設定 → 句読点・記号).
+public struct SymbolStyle: Equatable, Hashable, Sendable, Codable {
+    public enum Punctuation: String, CaseIterable, Sendable, Codable {
+        /// 、。
+        case japanese
+        /// ，．
+        case western
+        /// 、．
+        case commaPeriod
+        /// ，。
+        case westernComma
+        /// , .
+        case half
+
+        /// What `,` and `.` type.
+        public var marks: (comma: String, period: String) {
+            switch self {
+            case .japanese: ("、", "。")
+            case .western: ("，", "．")
+            case .commaPeriod: ("、", "．")
+            case .westernComma: ("，", "。")
+            case .half: (",", ".")
+            }
+        }
+    }
+
+    public enum Width: String, CaseIterable, Sendable, Codable {
+        case full, half
+    }
+
+    public var punctuation: Punctuation
+    /// `!` and `?`.
+    public var marks: Width
+
+    public init(punctuation: Punctuation = .japanese, marks: Width = .full) {
+        self.punctuation = punctuation
+        self.marks = marks
+    }
+
+    /// 、。！？
+    public static let standard = SymbolStyle()
+
+    /// What a single typed symbol becomes, or nil when it stays as typed.
+    public func symbol(_ character: Character) -> String? {
+        switch character {
+        case ",": punctuation.marks.comma
+        case ".": punctuation.marks.period
+        case "!": marks == .full ? "！" : "!"
+        case "?": marks == .full ? "？" : "?"
+        default: RomajiBuffer.symbols[character]
+        }
+    }
+}
+
 /// Romaji keystrokes to hiragana, longest match over a table.
 ///
 /// `nn` waits for the next key: before a vowel or y it is ん + the n-row
@@ -10,11 +64,15 @@ public struct RomajiBuffer: Equatable, Sendable {
     public private(set) var units: [(kana: String, keys: String, lookahead: Bool)] = []
     /// Keys not yet resolved, as typed (case kept; the table is matched in lowercase).
     public private(set) var pending = ""
+    /// What `, . ! ?` become.
+    public var style: SymbolStyle
 
-    public init() {}
+    public init(style: SymbolStyle = .standard) {
+        self.style = style
+    }
 
     public static func == (a: Self, b: Self) -> Bool {
-        a.pending == b.pending && a.units.map(\.kana) == b.units.map(\.kana) && a.units.map(\.keys) == b.units.map(\.keys)
+        a.style == b.style && a.pending == b.pending && a.units.map(\.kana) == b.units.map(\.kana) && a.units.map(\.keys) == b.units.map(\.keys)
     }
 
     public var kana: String { units.map(\.kana).joined() }
@@ -120,14 +178,14 @@ public struct RomajiBuffer: Equatable, Sendable {
                     emit(String(self.pending.first!), count: 1, lookahead: true)
                 }
             } else {
-                emit(Self.symbols[chars[0]] ?? String(self.pending.first!), count: 1)
+                emit(style.symbol(chars[0]) ?? String(self.pending.first!), count: 1)
             }
         }
     }
 
+    /// Symbols that do not depend on `style` (, . ! ? do: `SymbolStyle.symbol`).
     static let symbols: [Character: String] = [
-        "-": "ー", ",": "、", ".": "。", "[": "「", "]": "」", "/": "・", "~": "〜",
-        "!": "！", "?": "？",
+        "-": "ー", "[": "「", "]": "」", "/": "・", "~": "〜",
     ]
 
     static let table: [String: String] = {

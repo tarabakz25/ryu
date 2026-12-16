@@ -24,12 +24,18 @@ extension MozcDictionary {
     static let unknownCost: Int32 = 12000
 
     /// Up to `limit` distinct whole-reading conversions, cheapest first.
-    public func convert(_ reading: String, limit: Int) -> [Conversion] {
+    /// `user`'s registered words join the lattice after the dictionary's
+    /// words at each position; with none, the lattice is exactly lattice.rs's.
+    public func convert(_ reading: String, limit: Int, user: UserWords = .empty) -> [Conversion] {
         let chars = Array(reading.unicodeScalars)
         let n = chars.count
         guard n > 0 else { return [] }
-        // Lattice nodes; `entry` is -1 for an unknown single character.
-        struct LatticeNode { let start: Int; let end: Int; let entry: Int; let lid: UInt16; let rid: UInt16; let cost: Int32 }
+        // Lattice nodes; `entry` is -1 for an unknown single character or a
+        // registered word, which carries its own `surface`.
+        struct LatticeNode {
+            let start: Int; let end: Int; let entry: Int; let lid: UInt16; let rid: UInt16; let cost: Int32
+            var surface: String? = nil
+        }
         var nodes: [LatticeNode] = []
         var ends = [[Int]](repeating: [], count: n + 1)
         for start in 0..<n {
@@ -40,6 +46,21 @@ extension MozcDictionary {
                     ends[start + length].append(nodes.count)
                     nodes.append(LatticeNode(start: start, end: start + length, entry: entry,
                                              lid: lid(entry), rid: rid(entry), cost: Int32(cost(entry))))
+                }
+            }
+            if !user.isEmpty {
+                for length in 1...min(user.longest, n - start) {
+                    let reading = String(String.UnicodeScalarView(chars[start..<(start + length)]))
+                    let entries = user.entries(reading)
+                    if entries.isEmpty { continue }
+                    let cost = userCost(reading)
+                    for word in entries {
+                        found = true
+                        let id = id(for: word.pos)
+                        ends[start + length].append(nodes.count)
+                        nodes.append(LatticeNode(start: start, end: start + length, entry: -1,
+                                                 lid: id, rid: id, cost: cost, surface: word.surface))
+                    }
                 }
             }
             if !found {
@@ -76,7 +97,7 @@ extension MozcDictionary {
         func materialize(_ index: Int) -> Node {
             let node = nodes[index]
             let reading = String(String.UnicodeScalarView(chars[node.start..<node.end]))
-            let surface = node.entry >= 0 ? self.surface(node.entry) : reading
+            let surface = node.surface ?? (node.entry >= 0 ? self.surface(node.entry) : reading)
             return Node(surface: surface, reading: reading, lid: node.lid, rid: node.rid, cost: node.cost)
         }
         var out: [Conversion] = []

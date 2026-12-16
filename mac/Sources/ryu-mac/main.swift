@@ -3,7 +3,7 @@ import RyuKit
 
 // Verification and data tool for the Swift engine.
 //   ryu-mac build-dict <mozc-dir> <out.dict>
-//   ryu-mac convert --dict D [--table T --params P] [--left L --right R] [--n 8] <reading>
+//   ryu-mac convert --dict D [--table T --params P] [--user-dict U] [--left L --right R] [--n 8] <reading>
 //   ryu-mac record --dict D --out OUT <sources.jsonl…>          (same JSONL as `ryu record`)
 //   ryu-mac rank --table T --params P [--predictions OUT] <cases.jsonl…>   (recorded pools)
 //   ryu-mac bench --dict D [--table T --params P] [--limit N] <cases.jsonl…>  (end to end)
@@ -181,15 +181,26 @@ case "build-dict":
 
 case "convert":
     guard let reading = args.positional.first else { fail("usage: convert --dict D <reading>") }
-    let converter = loadConverter(args)
+    var converter = loadConverter(args)
+    if let url = args.url("user-dict") {
+        // A user dictionary file in the Google 日本語入力 format.
+        guard let data = try? Data(contentsOf: url), let text = UserDictionaryFormat.decode(data) else {
+            fail("cannot read \(url.path)")
+        }
+        let parsed = UserDictionaryFormat.parse(text)
+        if !parsed.skipped.isEmpty { print("skipped lines:", parsed.skipped) }
+        converter = Converter(dictionary: converter.dictionary, scorer: converter.scorer,
+                              userDictionary: UserDictionary(words: parsed.words))
+    }
+    let words = converter.userDictionary?.snapshot ?? .empty
     let n = Int(args.options["n"] ?? "8") ?? 8
-    for path in converter.dictionary.convert(reading, limit: n) {
+    for path in converter.dictionary.convert(reading, limit: n, user: words) {
         let words = path.nodes.map { "\($0.surface)/\($0.cost)" }.joined(separator: " ")
         print(String(format: "%6d  ", path.cost) + "\(path.text)  [\(words)]")
     }
-    let span = converter.dictionary.span(reading)
+    let span = converter.dictionary.span(reading, user: words)
     print("slots:", span.slots.map { $0.alternatives.map(\.surface) })
-    if converter.scorer != nil {
+    if converter.scorer != nil || !words.isEmpty {
         print("ranked:", converter.convert(reading, left: args.options["left"] ?? "", right: args.options["right"] ?? ""))
     }
 
