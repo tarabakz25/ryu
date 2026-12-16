@@ -82,7 +82,8 @@ public final class EnglishLexicon: Sendable {
     /// hatesuto (はてすと) stay romaji. A word typed with a capital first
     /// letter is always English (claudeCode → Claude + Code). With `final` false the keys at the end
     /// are still being typed, so they are not counted against romaji.
-    public func split(_ keys: String, final: Bool) -> [Piece]? {
+    /// `style` is what `, . ! ?` become in the romaji pieces.
+    public func split(_ keys: String, final: Bool, style: SymbolStyle = .standard) -> [Piece]? {
         let chars = Array(keys)
         let n = chars.count
         guard n >= 2, chars.contains(where: { $0.isASCII && $0.isLetter }) else { return nil }
@@ -102,7 +103,7 @@ public final class EnglishLexicon: Sendable {
         guard anyWord else { return nil }
 
         func romaji(_ from: Int, _ to: Int) -> RomajiBuffer {
-            var buffer = RomajiBuffer()
+            var buffer = RomajiBuffer(style: style)
             buffer.type(String(chars[from..<to]))
             if to < n || final { buffer.flush() }
             return buffer

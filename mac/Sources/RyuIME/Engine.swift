@@ -18,6 +18,20 @@ final class Engine: @unchecked Sendable {
     private var writable = true
     private var savedRevision = 0
     static let saveDelay: TimeInterval = 5
+    /// Registered words. Read before the dictionary loads, so the preferences
+    /// window can edit them at once.
+    let userDictionary = UserDictionary()
+    /// False while a dictionary file that could not be read is on disk.
+    private var dictionaryWritable = true
+    private var savedDictionaryRevision = 0
+    private var pendingDictionarySave: DispatchWorkItem?
+    static let dictionarySaveDelay: TimeInterval = 1
+
+    /// `~/Library/Application Support/Ryu/user-dictionary.txt`, in the
+    /// format of Google 日本語入力's dictionary tool.
+    static var userDictionaryURL: URL? {
+        learningURL?.deletingLastPathComponent().appendingPathComponent("user-dictionary.txt")
+    }
 
     /// `~/Library/Application Support/Ryu/learning.ryu`.
     static var learningURL: URL? {
@@ -29,6 +43,7 @@ final class Engine: @unchecked Sendable {
     var lexicon: EnglishLexicon? { lock.withLock { english } }
 
     func load() {
+        loadUserDictionary()
         DispatchQueue.global(qos: .userInitiated).async { self.loadNow() }
     }
 
@@ -50,7 +65,8 @@ final class Engine: @unchecked Sendable {
                 }
                 // Residuals are kept against the table's words; without a table nothing is learned.
                 let user = scorer.map { loadLearning(vocab: $0.table.vocab) }
-                let converter = Converter(dictionary: dictionary, scorer: scorer, user: user)
+                let converter = Converter(dictionary: dictionary, scorer: scorer, user: user,
+                                          userDictionary: userDictionary)
                 self.lock.withLock { self.loaded = converter }
                 NSLog("Ryu: engine ready in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             } catch {
@@ -98,6 +114,7 @@ final class Engine: @unchecked Sendable {
             pendingSave = nil
         }
         saving.async { [weak self] in self?.write() }
+        saveUserDictionaryNow()
     }
 
     /// Forget everything learned, on disk too.
@@ -128,6 +145,64 @@ final class Engine: @unchecked Sendable {
             lock.withLock { savedRevision = revision }
         } catch {
             NSLog("Ryu: cannot save learning (\(error))")
+        }
+    }
+
+    // MARK: user dictionary
+
+    private func loadUserDictionary() {
+        guard let url = Self.userDictionaryURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let data = try? Data(contentsOf: url), let text = UserDictionaryFormat.decode(data) else {
+            NSLog("Ryu: user dictionary unreadable; edits are kept in memory only")
+            lock.withLock { dictionaryWritable = false }
+            return
+        }
+        let parsed = UserDictionaryFormat.parse(text)
+        if !parsed.skipped.isEmpty {
+            // Saving would drop those lines: leave the file as it is.
+            NSLog("Ryu: user dictionary lines \(parsed.skipped) not understood; edits are kept in memory only")
+            lock.withLock { dictionaryWritable = false }
+        }
+        userDictionary.replace(parsed.words)
+        lock.withLock { savedDictionaryRevision = userDictionary.revision }
+        NSLog("Ryu: \(parsed.words.count) registered words")
+    }
+
+    /// Whether edits reach the file (false while an unreadable one is there).
+    var userDictionaryWritable: Bool { lock.withLock { dictionaryWritable } }
+
+    /// Replace the registered words; the next conversion uses them, and the
+    /// file is written a moment after the last edit.
+    func updateUserDictionary(_ words: [UserWord]) {
+        userDictionary.replace(words)
+        let work = DispatchWorkItem { [weak self] in self?.writeUserDictionary() }
+        lock.withLock {
+            pendingDictionarySave?.cancel()
+            pendingDictionarySave = work
+        }
+        saving.asyncAfter(deadline: .now() + Self.dictionarySaveDelay, execute: work)
+    }
+
+    /// Write pending edits now (the window is closing, the input source switching away).
+    func saveUserDictionaryNow() {
+        lock.withLock {
+            pendingDictionarySave?.cancel()
+            pendingDictionarySave = nil
+        }
+        saving.async { [weak self] in self?.writeUserDictionary() }
+    }
+
+    /// On the saving queue.
+    private func writeUserDictionary() {
+        guard let url = Self.userDictionaryURL else { return }
+        let revision = userDictionary.revision
+        guard lock.withLock({ dictionaryWritable && revision != savedDictionaryRevision }) else { return }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(UserDictionaryFormat.format(userDictionary.words).utf8).write(to: url, options: .atomic)
+            lock.withLock { savedDictionaryRevision = revision }
+        } catch {
+            NSLog("Ryu: cannot save user dictionary (\(error))")
         }
     }
 

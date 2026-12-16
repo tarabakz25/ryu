@@ -18,10 +18,31 @@
     <key>InputMethodServerControllerClass</key><string>RyuInputController</string>
     <key>TISInputSourceID</key><string>dev.ryu.inputmethod.Ryu</string>
     <key>TISIntendedLanguage</key><string>ja</string>
+    <key>LSUIElement</key><true/>
     <key>tsInputMethodTypeKey</key><string>InputMethod</string>
     <key>tsInputMethodLanguages</key><array><string>ja</string></array>
-    <key>tsInputMethodCharacterRepertoire</key><array><string>Jpan</string><string>Latn</string></array>
-    <key>tsInputMethodPrimaryInScript</key><true/>
-    <key>tsInputMethodSupportedScript</key><string>smUnicodeScript</string>
+    <key>tsInputMethodCharacterRepertoireKey</key><array><string>Jpan</string><string>Latn</string></array>
+    <!-- One Japanese input mode (smJapanese), as Google 日本語入力, azooKey and
+         macSKK declare. Without a mode the input source is not offered in
+         Mac Catalyst apps such as WhatsApp. -->
+    <key>ComponentInputModeDict</key>
+    <dict>
+        <key>tsInputModeListKey</key>
+        <dict>
+            <key>com.apple.inputmethod.Japanese</key>
+            <dict>
+                <key>TISInputSourceID</key><string>dev.ryu.inputmethod.Ryu.Japanese</string>
+                <key>TISIntendedLanguage</key><string>ja</string>
+                <key>tsInputModeCharacterRepertoireKey</key><array><string>Jpan</string><string>Latn</string></array>
+                <key>tsInputModeDefaultStateKey</key><true/>
+                <key>tsInputModeIsVisibleKey</key><true/>
+                <key>tsInputModePrimaryInScriptKey</key><true/>
+                <key>tsInputModeScriptKey</key><string>smJapanese</string>
+                <key>tsInputModeJISKeyboardShortcutKey</key><integer>1</integer>
+            </dict>
+        </dict>
+        <key>tsVisibleInputModeOrderedArrayKey</key>
+        <array><string>com.apple.inputmethod.Japanese</string></array>
+    </dict>
 </dict>
 </plist>

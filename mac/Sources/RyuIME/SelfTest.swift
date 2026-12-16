@@ -14,10 +14,12 @@ func selfTest() -> Bool {
     let converter = Converter(dictionary: loaded.dictionary, scorer: loaded.scorer)
     print("table:", converter.scorer == nil ? "missing" : "loaded")
     var ok = converter.scorer != nil
-    func type(_ keys: String, left: String = "", right: String = "", with converter: Converter = converter) -> String {
+    func type(_ keys: String, left: String = "", right: String = "", with converter: Converter = converter,
+              style: SymbolStyle = .standard) -> String {
         // Live conversion: convert on every key, Enter commits what is shown.
         var composer = Composer()
         composer.lexicon = Engine.shared.lexicon
+        composer.style = style
         let convert = { converter.convert(readings: $0, left: left, right: right) }
         for character in keys { _ = composer.handle(.text(String(character)), convert: convert) }
         let shown = composer.marked
@@ -53,6 +55,24 @@ func selfTest() -> Bool {
         ok = ok && pass
         print(pass ? "ok  " : "FAIL", "[\(check.left)]", check.keys, "→", result)
     }
+    // Symbols follow the preferences.
+    let half = type("kanji.", style: SymbolStyle(punctuation: .half, marks: .half))
+    let western = type("kanji,desu!", style: SymbolStyle(punctuation: .western))
+    // Compared with the same keys' conversion: the learning file may rank 感じ first.
+    let word = type("kanji")
+    let symbols = half == word + "." && western == word + "，です！"
+    ok = ok && symbols
+    print(symbols ? "ok  " : "FAIL", "symbols: kanji. → \(half), kanji,desu! → \(western)")
+    // A registered word (in memory only) comes first when its reading is typed whole.
+    let words = UserDictionary(words: [UserWord(reading: "ほげぴよ", surface: "HogePiyo", pos: .properNoun),
+                                       UserWord(reading: "きしゃ", surface: "輝社", pos: .organization)])
+    let registered = Converter(dictionary: loaded.dictionary, scorer: loaded.scorer, userDictionary: words)
+    let whole = type("hogepiyo", with: registered)
+    let homophone = type("kisha", with: registered)
+    let userFirst = whole == "HogePiyo" && homophone == "輝社"
+    ok = ok && userFirst
+    print(userFirst ? "ok  " : "FAIL", "user dictionary: hogepiyo → \(whole), kisha → \(homophone)")
+    print("info", "hogepiyodesu →", type("hogepiyodesu", with: registered), "(registered word inside a sentence)")
     // Learning, in memory only: Space to the second candidate, Enter, and the
     // same keys in the same context then give it first.
     let learner = Converter(dictionary: loaded.dictionary, scorer: loaded.scorer, user: UserModel())

@@ -425,3 +425,55 @@ func readings(_ keys: String) -> [String] {
     press(&escape, .text("kanji"), .space, .escape, .escape)
     #expect(escape.takeSelections().isEmpty)
 }
+
+// MARK: punctuation and marks
+
+func kana(_ keys: String, style: SymbolStyle) -> String {
+    var buffer = RomajiBuffer(style: style)
+    buffer.type(keys)
+    buffer.flush()
+    return buffer.kana
+}
+
+@Test func punctuationFollowsTheStyle() {
+    let expected: [SymbolStyle.Punctuation: String] = [
+        .japanese: "こーひー、おちゃ。",
+        .western: "こーひー，おちゃ．",
+        .commaPeriod: "こーひー、おちゃ．",
+        .westernComma: "こーひー，おちゃ。",
+        .half: "こーひー,おちゃ.",
+    ]
+    #expect(expected.count == SymbolStyle.Punctuation.allCases.count)
+    for (punctuation, text) in expected {
+        #expect(kana("ko-hi-,ocha.", style: SymbolStyle(punctuation: punctuation)) == text)
+    }
+    #expect(kana("ko-hi-,ocha.") == "こーひー、おちゃ。")
+}
+
+@Test func marksFollowTheStyle() {
+    #expect(kana("nani!?") == "なに！？")
+    #expect(kana("nani!?", style: SymbolStyle(marks: .half)) == "なに!?")
+    // The other symbols do not change.
+    #expect(kana("[a]/~", style: SymbolStyle(punctuation: .half, marks: .half)) == "「あ」・〜")
+}
+
+@Test func composerTypesWithTheStyle() {
+    var composer = Composer()
+    composer.style = SymbolStyle(punctuation: .half, marks: .half)
+    // The fake converter knows no reading with a period: the kana stays.
+    press(&composer, .text("kanji."))
+    #expect(composer.buffer.readings == ["かんじ."])
+    #expect(composer.marked == "かんじ.")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "かんじ.")
+    // After a commit the next composition keeps the style.
+    press(&composer, .text("desu!"), .enter)
+    #expect(composer.takeCommitted() == "です!")
+}
+
+@Test func englishKeepsTheStyle() {
+    var composer = english()
+    composer.style = SymbolStyle(punctuation: .western)
+    press(&composer, .text("react."), .enter)
+    #expect(composer.takeCommitted() == "React．")
+}
