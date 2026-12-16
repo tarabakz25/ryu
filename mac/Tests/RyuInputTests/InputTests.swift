@@ -38,6 +38,33 @@ func kana(_ keys: String) -> String {
     #expect(buffer.keys == "kyou")
 }
 
+/// Deleting a key undoes what it decided about the keys before it.
+@Test func backspaceReopensKeysTheDeletedKeyResolved() {
+    func retyped(_ keys: String, then more: String) -> String {
+        var buffer = RomajiBuffer()
+        buffer.type(keys)
+        buffer.deleteBackward()
+        buffer.type(more)
+        buffer.flush()
+        return buffer.kana
+    }
+    #expect(retyped("korf", then: "e") == "これ")
+    #expect(retyped("krf", then: "e") == "kれ")
+    #expect(retyped("kank", then: "a") == "かな")
+    #expect(retyped("kakk", then: "a") == "かか")
+    #expect(retyped("tch", then: "a") == "っか")  // same as typing tca
+    #expect(retyped("konnk", then: "i") == "こんに")
+    // Deleting resolved kana does not reopen anything.
+    #expect(retyped("nka", then: "a") == "んあ")
+
+    var buffer = RomajiBuffer()
+    buffer.type("korf")
+    #expect(buffer.display == "こrf")
+    buffer.deleteBackward()
+    #expect(buffer.display == "こr")
+    #expect(buffer.pending == "r")
+}
+
 func fakeConvert(_ reading: String) -> [String] {
     switch reading {
     case "かんじ": ["漢字", "感じ", "幹事"]
