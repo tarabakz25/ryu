@@ -59,7 +59,17 @@ public struct Composer: Sendable {
         public var candidates: [String]
         public var index: Int
         public var showsWindow: Bool
+        /// The readings the candidates convert; nil for F6–F10, which are not learned.
+        public var readings: [String]? = nil
         public var selected: String { candidates[index] }
+    }
+
+    /// A candidate committed in place of the first one, which live
+    /// conversion showed (or Enter would have committed): a correction to learn.
+    public struct Selection: Equatable, Sendable {
+        public var readings: [String]
+        public var shown: String
+        public var chosen: String
     }
 
     public static let pageSize = 9
@@ -67,29 +77,45 @@ public struct Composer: Sendable {
     public var mode: Mode = .japanese
     /// Live conversion: show and commit the converted text while typing.
     public var live = true
+    /// With live conversion, keep the candidate list open while typing. Its
+    /// first row is what Enter commits, so English that the shown text still
+    /// holds back (ぎt while typing git) is visible before Enter.
+    public var suggests = true
+    /// English words that may stay as typed; nil converts everything as romaji.
+    public var lexicon: EnglishLexicon?
     public private(set) var buffer = RomajiBuffer()
-    /// Best conversion of `buffer.kana`, kept current while composing.
+    /// Best conversion of what is typed, kept current while composing.
     public private(set) var preview: String?
+    /// Keys still being typed after `preview` (kyouhak → 今日は + k).
+    private var previewTail = ""
+    /// The list Space would open, kept current while typing with `suggests`.
+    public private(set) var suggestions: [String] = []
     /// Esc during live conversion shows the kana for the rest of this composition.
     public private(set) var kanaOnly = false
     public private(set) var conversion: Conversion?
     public private(set) var committed = ""
+    /// Corrections made since the host last took them.
+    public private(set) var selections: [Selection] = []
 
     public init() {}
 
     public var isComposing: Bool { !buffer.isEmpty }
     public var marked: String {
         if let conversion { return conversion.selected }
-        if showsPreview, let preview { return preview + buffer.pending }
+        if showsPreview, let preview { return preview + previewTail }
         return buffer.display
     }
 
     /// Whether composing text is shown converted.
     public var showsPreview: Bool { live && !kanaOnly && preview != nil }
     public var showsCandidates: Bool { conversion?.showsWindow ?? false }
+    /// Whether the list is open while typing (not yet converting).
+    public var showsSuggestions: Bool { conversion == nil && suggests && showsPreview && !suggestions.isEmpty }
 
     /// The page of candidates around the selection and the selection within it.
+    /// While typing, the first page of suggestions with the row Enter commits.
     public var page: (candidates: [String], selected: Int, first: Int)? {
+        if showsSuggestions { return (Array(suggestions.prefix(Self.pageSize)), 0, 0) }
         guard let conversion, conversion.showsWindow else { return nil }
         let first = conversion.index / Self.pageSize * Self.pageSize
         let last = min(first + Self.pageSize, conversion.candidates.count)
@@ -101,19 +127,23 @@ public struct Composer: Sendable {
         return committed
     }
 
+    public mutating func takeSelections() -> [Selection] {
+        defer { selections = [] }
+        return selections
+    }
+
     /// Commit whatever is shown (the host is losing focus or the user clicked away).
     /// With `convert`, live text is converted again after the pending keys resolve.
-    public mutating func commitAll(convert: ((String) -> [String])? = nil) {
+    public mutating func commitAll(convert: (([String]) -> [String])? = nil) {
         if let conversion {
-            commit(conversion.selected)
+            commitConversion(conversion.index)
         } else if isComposing {
             if showsPreview, let convert {
-                buffer.flush()
-                commit(convert(buffer.kana).first ?? buffer.kana)
+                commit(best(final: true, convert)?.text ?? buffer.kana)
             } else if showsPreview, let preview {
                 // No converter here: keep the shown conversion, resolve only the pending keys.
                 var tail = RomajiBuffer()
-                tail.type(buffer.pending)
+                tail.type(previewTail)
                 tail.flush()
                 commit(preview + tail.kana)
             } else {
@@ -127,12 +157,71 @@ public struct Composer: Sendable {
         buffer = RomajiBuffer()
         conversion = nil
         preview = nil
+        previewTail = ""
+        suggestions = []
         kanaOnly = false
     }
 
-    private mutating func refreshPreview(_ convert: (String) -> [String]) {
-        guard live, !kanaOnly, !buffer.kana.isEmpty else { preview = nil; return }
-        preview = convert(buffer.kana).first
+    /// The best conversion of the keys typed so far and the keys at the end
+    /// that are not converted yet. With `final`, pending keys resolve first
+    /// (a trailing n becomes ん). English words stay as typed where romaji
+    /// cannot read them (react → React, reactwo → React + を).
+    private func best(final: Bool, _ convert: ([String]) -> [String]) -> (text: String, tail: String)? {
+        var buffer = self.buffer
+        if final { buffer.flush() }
+        if let pieces = lexicon?.split(buffer.keys, final: final) {
+            var text = ""
+            var tail = ""
+            for (index, piece) in pieces.enumerated() {
+                switch piece {
+                case .english(let word):
+                    text += word
+                case .romaji(let romaji):
+                    if !romaji.kana.isEmpty { text += convert(romaji.readings).first ?? romaji.kana }
+                    if index == pieces.count - 1 { tail = romaji.pending }
+                }
+            }
+            return (text, tail)
+        }
+        guard !buffer.kana.isEmpty else { return nil }
+        return (convert(buffer.readings).first ?? buffer.kana, buffer.pending)
+    }
+
+    /// Space's list: the best split first (it may hold English), then the
+    /// whole reading as Japanese, the keys as an English word, kana and katakana.
+    private func candidates(_ convert: ([String]) -> [String]) -> [String] {
+        var buffer = self.buffer
+        buffer.flush()
+        let kana = buffer.kana
+        var all = best(final: true, convert).map { [$0.text] } ?? []
+        all += convert(buffer.readings)
+        if let word = lexicon?.spelling(buffer.keys) { all.append(word) }
+        all += buffer.readings + [Transform.katakana(kana)]
+        var candidates: [String] = []
+        for candidate in all where !candidate.isEmpty && !candidates.contains(candidate) {
+            candidates.append(candidate)
+        }
+        return candidates
+    }
+
+    private mutating func refreshPreview(_ uncached: ([String]) -> [String]) {
+        // The preview and the list convert the same readings: once each per key.
+        var cache: [[String]: [String]] = [:]
+        func convert(_ readings: [String]) -> [String] {
+            if let hit = cache[readings] { return hit }
+            let result = uncached(readings)
+            cache[readings] = result
+            return result
+        }
+        guard live, !kanaOnly, let shown = best(final: false, convert) else {
+            preview = nil
+            previewTail = ""
+            suggestions = []
+            return
+        }
+        preview = shown.text
+        previewTail = shown.tail
+        suggestions = suggests ? candidates(convert) : []
     }
 
     private mutating func commit(_ text: String) {
@@ -140,8 +229,19 @@ public struct Composer: Sendable {
         cancel()
     }
 
-    /// `convert(reading)` returns ranked candidates for a kana reading.
-    public mutating func handle(_ key: Key, convert: (String) -> [String]) -> Bool {
+    /// Commit a candidate; one other than the first is kept as a correction.
+    private mutating func commitConversion(_ index: Int) {
+        guard let conversion else { return }
+        let chosen = conversion.candidates[index]
+        if let readings = conversion.readings, let shown = conversion.candidates.first, chosen != shown {
+            selections.append(Selection(readings: readings, shown: shown, chosen: chosen))
+        }
+        commit(chosen)
+    }
+
+    /// `convert(readings)` returns ranked candidates for kana readings that the
+    /// same keys may mean (`RomajiBuffer.readings`, the usual reading first).
+    public mutating func handle(_ key: Key, convert: ([String]) -> [String]) -> Bool {
         if mode == .direct {
             if key == .kana { mode = .japanese; return true }
             return key == .eisu
@@ -162,7 +262,7 @@ public struct Composer: Sendable {
         return false
     }
 
-    private mutating func composing(_ key: Key, convert: (String) -> [String]) -> Bool {
+    private mutating func composing(_ key: Key, convert: ([String]) -> [String]) -> Bool {
         if let transform = Transform(key) {
             buffer.flush()
             conversion = Conversion(candidates: [transform.apply(kana: buffer.kana, keys: buffer.keys)],
@@ -174,23 +274,20 @@ public struct Composer: Sendable {
             buffer.type(text)
             refreshPreview(convert)
         case .space, .down:
-            let shown = showsPreview
+            let shown = showsPreview ? marked : nil
+            let list = candidates(convert)
             buffer.flush()
-            let kana = buffer.kana
-            var candidates: [String] = []
-            for candidate in convert(kana) + [kana, Transform.katakana(kana)]
-            where !candidate.isEmpty && !candidates.contains(candidate) {
-                candidates.append(candidate)
-            }
             // Live conversion already shows the first candidate: go on to the next.
-            let next = shown && candidates.count > 1
-            conversion = Conversion(candidates: candidates, index: next ? 1 : 0, showsWindow: next)
+            // While git still shows ぎt, the first row (git) is not shown yet: take it.
+            let next = list.count > 1 && shown == list.first
+            conversion = Conversion(candidates: list, index: next ? 1 : 0,
+                                    showsWindow: next || (shown != nil && list.count > 1), readings: buffer.readings)
         case .enter:
-            let shown = showsPreview
+            let text = showsPreview ? best(final: true, convert)?.text : nil
             buffer.flush()
-            commit(shown ? convert(buffer.kana).first ?? buffer.kana : buffer.kana)
+            commit(text ?? buffer.kana)
         case .escape:
-            if showsPreview, preview != buffer.kana {
+            if showsPreview, marked != buffer.display {
                 kanaOnly = true
             } else {
                 cancel()
@@ -206,7 +303,7 @@ public struct Composer: Sendable {
         return true
     }
 
-    private mutating func converting(_ key: Key, convert: (String) -> [String]) -> Bool {
+    private mutating func converting(_ key: Key, convert: ([String]) -> [String]) -> Bool {
         guard var current = conversion else { return false }
         if Transform(key) != nil {
             conversion = nil
@@ -222,16 +319,16 @@ public struct Composer: Sendable {
             current.showsWindow = current.candidates.count > 1
             conversion = current
         case .enter:
-            commit(current.selected)
+            commitConversion(current.index)
         case .escape, .backspace:
             conversion = nil
         case .text(let text):
             if current.showsWindow, let digit = Int(text), (1...Self.pageSize).contains(digit) {
                 let index = current.index / Self.pageSize * Self.pageSize + digit - 1
-                if index < current.candidates.count { commit(current.candidates[index]) }
+                if index < current.candidates.count { commitConversion(index) }
                 return true
             }
-            commit(current.selected)
+            commitConversion(current.index)
             buffer.type(text)
             refreshPreview(convert)
         case .left, .right, .tab, .control, .function, .eisu, .kana:

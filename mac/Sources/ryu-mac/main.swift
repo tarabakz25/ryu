@@ -7,6 +7,7 @@ import RyuKit
 //   ryu-mac record --dict D --out OUT <sources.jsonl…>          (same JSONL as `ryu record`)
 //   ryu-mac rank --table T --params P [--predictions OUT] <cases.jsonl…>   (recorded pools)
 //   ryu-mac bench --dict D [--table T --params P] [--limit N] <cases.jsonl…>  (end to end)
+//   ryu-mac learning-dump <learning.ryu>       (everything a learning file holds, as TSV)
 
 struct Arguments {
     var options: [String: String] = [:]
@@ -258,6 +259,21 @@ case "bench":
                  Double(correct) * 100 / Double(max(cases.count, 1)),
                  percentile(times, 0.5), percentile(times, 0.95), times.last ?? 0))
 
+case "learning-dump":
+    guard let path = args.positional.first else { fail("usage: learning-dump <learning.ryu>") }
+    do {
+        let url = URL(fileURLWithPath: path)
+        let residual = try Residual(Bytes(contentsOf: url))
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        print("# \(residual.pairs.count) pairs, \(residual.preferences.count) word preferences, \(size) bytes")
+        print("# pair\tleft\tright\tdistance bucket (1/2/3/4-5/6-8/9-16)\tresidual")
+        for pair in residual.pairs { print("pair\t\(pair.a)\t\(pair.b)\t\(pair.bucket)\t\(pair.value)") }
+        print("# word\treading\tsurface\tpreference (nats)")
+        for preference in residual.preferences {
+            print("word\t\(preference.reading)\t\(preference.surface)\t\(preference.value)")
+        }
+    } catch { fail("\(error)") }
+
 default:
-    fail("commands: build-dict, convert, record, rank, bench")
+    fail("commands: build-dict, convert, record, rank, bench, learning-dump")
 }

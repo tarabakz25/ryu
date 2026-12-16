@@ -158,3 +158,87 @@ func scorer(_ change: (inout Params) -> Void = { _ in }) throws -> Scorer {
     #expect(leader([0.0, -0.0]).index == 0)
     #expect(leader([1, 1]).index == 0)
 }
+
+// MARK: learning
+
+/// The tiny dictionary (きの → 木の, 樹の, 気の, 昨日) with an empty table
+/// that knows the words, so only the user's residuals rank.
+func learner(_ params: LearningParams = LearningParams()) throws -> (Converter, UserModel) {
+    let words = ["木", "樹", "気", "の", "昨日", "空", "森", "見る"].map { ($0, Float(5)) }
+    var ranking = Params()
+    ranking.lambda = 0.1
+    let user = UserModel(params: params)
+    let scorer = Scorer(table: try makeTable(words), params: ranking)
+    return (Converter(dictionary: try tinyDictionary(), scorer: scorer, user: user), user)
+}
+
+@Test func emptyLearningChangesNothing() throws {
+    let (converter, _) = try learner()
+    let plain = Converter(dictionary: converter.dictionary, scorer: converter.scorer)
+    #expect(converter.convert("きの", left: "空") == plain.convert("きの", left: "空"))
+    #expect(converter.convert("きの") == ["木の", "樹の", "気の", "昨日"])
+}
+
+@Test func aCorrectionComesFirstInTheSameContext() throws {
+    let (converter, user) = try learner()
+    #expect(converter.convert("きの", left: "空を見る").first == "木の")
+    #expect(converter.learn(readings: ["きの"], left: "空を見る", shown: "木の", chosen: "気の"))
+    #expect(converter.convert("きの", left: "空を見る").first == "気の")
+    #expect(user.snapshot.pairCount > 0)
+}
+
+@Test func contextKeepsTwoCorrectionsApart() throws {
+    let (converter, _) = try learner()
+    #expect(converter.learn(readings: ["きの"], left: "空", shown: "木の", chosen: "気の"))
+    let shown = converter.convert("きの", left: "森").first!
+    if shown != "木の" { #expect(converter.learn(readings: ["きの"], left: "森", shown: shown, chosen: "木の")) }
+    #expect(converter.convert("きの", left: "空").first == "気の")
+    #expect(converter.convert("きの", left: "森").first == "木の")
+}
+
+@Test func withoutContextTheWordPreferenceDecides() throws {
+    let (converter, user) = try learner()
+    #expect(converter.learn(readings: ["きの"], shown: "木の", chosen: "昨日"))
+    #expect(converter.convert("きの").first == "昨日")
+    #expect(user.snapshot.wordCount > 0)
+    // Choosing the old one again turns it back.
+    #expect(converter.learn(readings: ["きの"], shown: "昨日", chosen: "木の"))
+    #expect(converter.convert("きの").first == "木の")
+}
+
+@Test func textNoPoolHoldsIsNotLearned() throws {
+    let (converter, user) = try learner()
+    #expect(!converter.learn(readings: ["きの"], shown: "木の", chosen: "キノ"))
+    #expect(user.snapshot.isEmpty)
+}
+
+@Test func residualRoundTripsThroughAnotherTable() throws {
+    let (converter, user) = try learner()
+    converter.learn(readings: ["きの"], left: "空", shown: "木の", chosen: "気の")
+    let vocab = converter.scorer!.table.vocab
+    let bytes = user.encoded(vocab: vocab)
+    let saved = try Residual(Bytes(bytes))
+    #expect(saved.pairs.count > 0 && saved.preferences.count > 0)
+    #expect(saved.preferences.contains { $0.reading == "き" && $0.surface == "気" && $0.value > 0 })
+    // Another table: more words, so every id differs.
+    let other = try makeTable(["あ", "い", "う", "木", "樹", "気", "の", "昨日", "空", "森"].map { ($0, Float(5)) })
+    let reloaded = UserModel()
+    try reloaded.load(Bytes(bytes), vocab: other.vocab)
+    #expect(Residual(reloaded.snapshot, vocab: other.vocab).encoded() == bytes)
+    var scorer = Scorer(table: other, params: converter.scorer!.params)
+    scorer.user = reloaded.snapshot
+    let moved = Converter(dictionary: converter.dictionary, scorer: scorer, user: reloaded)
+    #expect(moved.convert("きの", left: "空").first == "気の")
+}
+
+@Test func residualDropsWhatRoundsToZeroAndRejectsDamage() throws {
+    let residual = Residual(pairs: [.init(a: "空", b: "気", bucket: 0, value: 0.01),
+                                    .init(a: "空", b: "木", bucket: 2, value: -0.5)],
+                            preferences: [.init(reading: "き", surface: "気", value: 0.04)])
+    let decoded = try Residual(Bytes(residual.encoded()))
+    #expect(decoded.pairs == [.init(a: "空", b: "木", bucket: 2, value: -0.5)])
+    #expect(decoded.preferences.isEmpty)
+    var damaged = residual.encoded()
+    damaged[12] ^= 1
+    #expect(throws: FormatError.self) { try Residual(Bytes(damaged)) }
+}

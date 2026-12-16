@@ -119,6 +119,8 @@ public struct Scorer: Sendable {
     public let table: PairTable
     public let tokenizer: Tokenizer
     public var params: Params
+    /// The user's learned residuals; empty leaves every score as the table gives it.
+    public var user = UserWeights()
 
     public init(table: PairTable, params: Params) {
         self.table = table
@@ -149,6 +151,9 @@ public struct Scorer: Sendable {
 
     @inline(__always) func pair(_ a: UInt32, _ b: UInt32, _ distance: Int) -> Float {
         guard let k = Bucket.of(distance) else { return 0 }
+        if !user.pairs.isEmpty, let extra = user.pair(a, b, k) {
+            return params.multipliers[k] * (table.get(a, b, k) + extra)
+        }
         return params.multipliers[k] * table.get(a, b, k)
     }
 
@@ -311,9 +316,36 @@ public struct Scorer: Sendable {
         return order
     }
 
+    /// Pairs (a, b, bucket) behind a candidate's table evidence, as
+    /// `candidateScores` counts them (resolve.rs `candidate_pairs`);
+    /// `outside`: one of the two is a context word.
+    public func candidatePairs(_ candidate: Candidate, _ context: Context) -> [(a: UInt32, b: UInt32, k: Int, outside: Bool)] {
+        var cells = context.left
+        let begin = cells.count
+        for word in candidate.words { cells.append(contentsOf: wordIDs(word.surface)) }
+        if candidate.words.isEmpty { cells.append(contentsOf: tokenizer.ids(candidate.text)) }
+        let end = cells.count
+        cells.append(contentsOf: context.right)
+        var pairs: [(a: UInt32, b: UInt32, k: Int, outside: Bool)] = []
+        for r in begin..<cells.count {
+            guard let b = cells[r] else { continue }
+            for q in max(r - Bucket.maxDistance, 0)..<r {
+                if q < begin && r >= end { continue }
+                if let a = cells[q], let k = Bucket.of(r - q) { pairs.append((a, b, k, q < begin || r >= end)) }
+            }
+        }
+        return pairs
+    }
+
     /// MoodConversion.rank for one span: resolve the slots, add the jointly
     /// chosen sentence to the pool if new, then order the pool.
     public func convert(pool: [Candidate], slots: [Slot], context: Context) -> [String] {
+        let (pool, order) = convertPool(pool: pool, slots: slots, context: context)
+        return order.map { pool[$0].text }
+    }
+
+    /// As `convert`, returning the pool (with the joint choice added) and its order.
+    public func convertPool(pool: [Candidate], slots: [Slot], context: Context) -> (pool: [Candidate], order: [Int]) {
         var pool = pool
         if !slots.isEmpty {
             let decisions = resolve(slots, context)
@@ -329,6 +361,6 @@ public struct Scorer: Sendable {
         if params.slotOnlyRank {
             focus = Set(slots.filter { $0.alternatives.count > 1 }.flatMap { $0.alternatives.compactMap { wordID($0.surface) } })
         }
-        return rank(pool, context, focus: focus).map { pool[$0].text }
+        return (pool, rank(pool, context, focus: focus))
     }
 }

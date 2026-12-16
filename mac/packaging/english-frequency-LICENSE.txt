@@ -1,0 +1,9 @@
+english-frequency.tsv
+
+A filtered extract of FrequencyWords (https://github.com/hermitdave/FrequencyWords),
+content/2018/en/en_50k.txt, by Hermit Dave, derived from OpenSubtitles data:
+the first 20,000 unique lowercase ASCII words of length 3-24, sorted.
+The extract is prepared by OriginalIME (resources/english-frequency.tsv).
+
+License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/

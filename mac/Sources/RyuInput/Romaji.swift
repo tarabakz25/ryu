@@ -4,9 +4,11 @@
 /// (konnichiha → こんにちは), otherwise ん (kannji → かんじ, konnnichiha also works).
 /// A doubled consonant becomes っ (kka → っか).
 public struct RomajiBuffer: Equatable, Sendable {
-    /// Resolved units: the kana and the keys that produced it.
-    public private(set) var units: [(kana: String, keys: String)] = []
-    /// Keys not yet resolved.
+    /// Resolved units: the kana and the keys that produced it. `lookahead`
+    /// units were decided by the keys after them (the ん of nk, the っ of kk,
+    /// the r of rf), so they go back to pending when those keys are deleted.
+    public private(set) var units: [(kana: String, keys: String, lookahead: Bool)] = []
+    /// Keys not yet resolved, as typed (case kept; the table is matched in lowercase).
     public private(set) var pending = ""
 
     public init() {}
@@ -16,6 +18,31 @@ public struct RomajiBuffer: Equatable, Sendable {
     }
 
     public var kana: String { units.map(\.kana).joined() }
+
+    /// Readings the resolved keys may mean, `kana` first.
+    ///
+    /// nn before a vowel or y reads as ん + the n-row here (konnichiha →
+    /// こんにちは), but most IMEs read nn as ん (hannei → はんえい). Each such
+    /// place gives both readings, and the converter keeps the one its
+    /// dictionary finds likelier. At most three places vary.
+    public var readings: [String] {
+        var options = units.map { [$0.kana] }
+        var varying = 0
+        for index in units.indices.dropLast() where varying < Self.maxVarying {
+            let next = Self.lower(units[index + 1].keys)
+            guard units[index].kana == "ん", Self.lower(units[index].keys) == "n", next.first == "n",
+                  let vowel = Self.table[String(next.dropFirst())] else { continue }
+            options[index + 1].append(vowel)
+            varying += 1
+        }
+        var readings = [""]
+        for choices in options {
+            readings = readings.flatMap { reading in choices.map { reading + $0 } }
+        }
+        return readings
+    }
+
+    static let maxVarying = 3
     public var keys: String { units.map(\.keys).joined() + pending }
     public var display: String { kana + pending }
     public var isEmpty: Bool { units.isEmpty && pending.isEmpty }
@@ -25,15 +52,14 @@ public struct RomajiBuffer: Equatable, Sendable {
     }
 
     public mutating func insert(_ character: Character) {
-        let key = character.isASCII ? Character(character.lowercased()) : character
-        pending.append(key)
+        pending.append(character)
         resolve()
     }
 
     /// Resolve what can be: `n` → ん, other leftovers stay as typed.
     public mutating func flush() {
         resolve()
-        switch pending {
+        switch Self.lower(pending) {
         case "": return
         case "n", "nn": emit("ん", count: pending.count)
         default: emit(pending, count: pending.count)
@@ -43,20 +69,36 @@ public struct RomajiBuffer: Equatable, Sendable {
     public mutating func deleteBackward() {
         if !pending.isEmpty {
             pending.removeLast()
+            // korf ⌫ e reads これ, not こrえ: undo what the deleted key decided.
+            var keys = pending
+            while let last = units.last, last.lookahead {
+                keys = last.keys + keys
+                units.removeLast()
+            }
+            if keys != pending {
+                pending = keys
+                resolve()
+            }
         } else if var last = units.popLast() {
             last.kana.removeLast()
-            if !last.kana.isEmpty { units.append(last) }
+            // Part of a unit is left (きゃ → き): its keys no longer apply.
+            if !last.kana.isEmpty { last.keys = last.kana; last.lookahead = false; units.append(last) }
         }
     }
 
-    private mutating func emit(_ kana: String, count: Int) {
+    private mutating func emit(_ kana: String, count: Int, lookahead: Bool = false) {
         let keys = String(pending.prefix(count))
         pending.removeFirst(count)
-        units.append((kana, keys))
+        units.append((kana, keys, lookahead))
+    }
+
+    static func lower(_ keys: String) -> String {
+        String(keys.map { $0.isASCII ? Character($0.lowercased()) : $0 })
     }
 
     private mutating func resolve() {
         while !pending.isEmpty {
+            let pending = Self.lower(self.pending)
             if pending == "nn" { return }
             if let kana = Self.table[pending], !Self.prefixes.contains(pending) {
                 emit(kana, count: pending.count)
@@ -67,18 +109,18 @@ public struct RomajiBuffer: Equatable, Sendable {
             if chars.count >= 2 {
                 if chars[0] == "n", chars[1] == "n" {
                     // nn + vowel/y: ん, then n + vowel; nn + other: ん, other.
-                    emit("ん", count: "aiueoy".contains(chars[2]) ? 1 : 2)
+                    emit("ん", count: "aiueoy".contains(chars[2]) ? 1 : 2, lookahead: true)
                 } else if chars[0] == "n" {
-                    emit("ん", count: 1)
+                    emit("ん", count: 1, lookahead: true)
                 } else if (chars[0] == chars[1] && chars[0].isLetter && chars[0].isASCII && !"aiueo".contains(chars[0]))
                             || (chars[0] == "t" && chars[1] == "c") {
                     // kk → っk; tch → っch (matcha).
-                    emit("っ", count: 1)
+                    emit("っ", count: 1, lookahead: true)
                 } else {
-                    emit(String(chars[0]), count: 1)
+                    emit(String(self.pending.first!), count: 1, lookahead: true)
                 }
             } else {
-                emit(Self.symbols[chars[0]] ?? String(chars[0]), count: 1)
+                emit(Self.symbols[chars[0]] ?? String(self.pending.first!), count: 1)
             }
         }
     }
