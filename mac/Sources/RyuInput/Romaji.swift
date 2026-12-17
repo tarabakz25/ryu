@@ -140,7 +140,14 @@ public struct RomajiBuffer: Equatable, Sendable {
         } else if var last = units.popLast() {
             last.kana.removeLast()
             // Part of a unit is left (きゃ → き): its keys no longer apply.
-            if !last.kana.isEmpty { last.keys = last.kana; last.lookahead = false; units.append(last) }
+            if !last.kana.isEmpty { last.keys = last.kana; last.lookahead = false; units.append(last); return }
+            // henkra ⌫ o reads へんこ: keys left as typed only waited for the
+            // deleted kana, so they wait again. Kana they became (the ん of nka) stay.
+            while let previous = units.last, previous.lookahead, previous.kana == previous.keys {
+                pending = previous.keys + pending
+                units.removeLast()
+            }
+            resolve()
         }
     }
 
