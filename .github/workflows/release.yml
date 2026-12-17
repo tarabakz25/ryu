@@ -1,0 +1,94 @@
+# main に入るたびに、バージョンを上げてタグと GitHub Release を作る。
+#
+# 上げ幅はマージした PR のラベルで決める（ラベルがなければ patch）:
+#   release:major  1.2.3 → 2.0.0
+#   release:minor  1.2.3 → 1.3.0
+#   release:skip   上げない（ドキュメントだけの変更など）
+# PR を通さず main に push したコミットは patch。
+# Actions タブの「Run workflow」からは上げ幅か X.Y.Z を指定して手動でも実行できる。
+#
+# 書き換えるファイルは scripts/bump-version.sh を参照。
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: patch / minor / major / X.Y.Z
+        required: true
+        default: patch
+
+permissions:
+  contents: write
+  pull-requests: read
+
+# 続けてマージされても、1回ずつ順に上げる。
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    # このワークフロー自身のバージョンコミットでは動かない
+    # （GITHUB_TOKEN の push は元々ワークフローを起動しないが、念のため）。
+    if: "!startsWith(github.event.head_commit.message, 'release: v')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 先に走った回のバージョンコミットの上に積むため、イベントの SHA ではなく main の先端を取る。
+          ref: main
+          fetch-depth: 0
+
+      - name: 上げ幅を決める
+        id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BUMP: ${{ inputs.bump }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "level=$INPUT_BUMP" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LABELS="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0].labels[]?.name' || true)"
+          echo "PR labels: ${LABELS:-(none)}"
+          if   grep -qx 'release:skip'  <<<"$LABELS"; then LEVEL=skip
+          elif grep -qx 'release:major' <<<"$LABELS"; then LEVEL=major
+          elif grep -qx 'release:minor' <<<"$LABELS"; then LEVEL=minor
+          else LEVEL=patch
+          fi
+          echo "level=$LEVEL" >> "$GITHUB_OUTPUT"
+
+      - name: バージョンを書き換える
+        if: steps.bump.outputs.level != 'skip'
+        id: version
+        run: |
+          NEXT="$(scripts/bump-version.sh "${{ steps.bump.outputs.level }}")"
+          if git rev-parse -q --verify "refs/tags/v$NEXT" >/dev/null; then
+            echo "tag v$NEXT already exists" >&2
+            exit 1
+          fi
+          # Cargo.lock が Cargo.toml と食い違っていないこと。
+          cargo metadata --locked --format-version 1 >/dev/null
+          git diff --stat
+          echo "next=$NEXT" >> "$GITHUB_OUTPUT"
+
+      - name: コミットしてタグを push する
+        if: steps.bump.outputs.level != 'skip'
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -am "release: v$NEXT"
+          git tag -a "v$NEXT" -m "v$NEXT"
+          git push --atomic origin HEAD:main "v$NEXT"
+
+      - name: GitHub Release を作る
+        if: steps.bump.outputs.level != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ steps.version.outputs.next }}
+        run: gh release create "v$NEXT" --verify-tag --generate-notes --title "v$NEXT"
