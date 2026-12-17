@@ -1,6 +1,6 @@
 [package]
 name = "ryu"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [dependencies]
@@ -8,7 +8,7 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 rayon = "1.12.0"
 rustc-hash = "2.1.4"
-ryu-core = { version = "0.1.0", path = "../ryu-core" }
+ryu-core = { version = "0.1.1", path = "../ryu-core" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 zstd = "0.14.5"
