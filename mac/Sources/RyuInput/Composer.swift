@@ -78,8 +78,8 @@ public struct Composer: Sendable {
     /// Live conversion: show and commit the converted text while typing.
     public var live = true
     /// With live conversion, keep the candidate list open while typing. Its
-    /// first row is what Enter commits, so English that the shown text still
-    /// holds back (ぎt while typing git) is visible before Enter.
+    /// first row is the shown text; what Enter commits comes next when keys
+    /// still pending make it differ (ぎt shown while typing git, then git).
     public var suggests = true
     /// English words that may stay as typed; nil converts everything as romaji.
     public var lexicon: EnglishLexicon?
@@ -117,7 +117,7 @@ public struct Composer: Sendable {
     public var showsSuggestions: Bool { conversion == nil && suggests && showsPreview && !suggestions.isEmpty }
 
     /// The page of candidates around the selection and the selection within it.
-    /// While typing, the first page of suggestions with the row Enter commits.
+    /// While typing, the first page of suggestions with the shown row selected.
     public var page: (candidates: [String], selected: Int, first: Int)? {
         if showsSuggestions { return (Array(suggestions.prefix(Self.pageSize)), 0, 0) }
         guard let conversion, conversion.showsWindow else { return nil }
@@ -201,11 +201,7 @@ public struct Composer: Sendable {
         all += convert(buffer.readings)
         if let word = lexicon?.spelling(buffer.keys) { all.append(word) }
         all += buffer.readings + [Transform.katakana(kana)]
-        var candidates: [String] = []
-        for candidate in all where !candidate.isEmpty && !candidates.contains(candidate) {
-            candidates.append(candidate)
-        }
-        return candidates
+        return Self.unique(all)
     }
 
     private mutating func refreshPreview(_ uncached: ([String]) -> [String]) {
@@ -225,7 +221,17 @@ public struct Composer: Sendable {
         }
         preview = shown.text
         previewTail = shown.tail
-        suggestions = suggests ? candidates(convert) : []
+        // The first row is the shown text, keys still pending included; what
+        // Enter commits (git → Git, kan → 感) follows when it differs.
+        suggestions = suggests ? Self.unique([shown.text + shown.tail] + candidates(convert)) : []
+    }
+
+    private static func unique(_ all: [String]) -> [String] {
+        var seen: [String] = []
+        for candidate in all where !candidate.isEmpty && !seen.contains(candidate) {
+            seen.append(candidate)
+        }
+        return seen
     }
 
     private mutating func commit(_ text: String) {
