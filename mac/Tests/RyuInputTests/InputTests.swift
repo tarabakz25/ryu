@@ -473,6 +473,45 @@ func kana(_ keys: String, style: SymbolStyle) -> String {
     #expect(kana("ko-hi-,ocha.") == "こーひー、おちゃ。")
 }
 
+@Test func punctuationBetweenDigitsStaysAsTyped() {
+    #expect(kana("4.3") == "4.3")
+    #expect(kana("1,000en") == "1,000えん")
+    #expect(kana("4.3", style: SymbolStyle(punctuation: .western)) == "4.3")
+    // Not before a digit: the style's marks.
+    #expect(kana("100.") == "100。")
+    #expect(kana("3,4.desu") == "3,4。です")
+    #expect(kana("4.a") == "4。あ")
+    #expect(kana("a.3") == "あ。3")
+    #expect(kana("100.", style: SymbolStyle(punctuation: .western)) == "100．")
+}
+
+@Test func punctuationAfterADigitWaits() {
+    var buffer = RomajiBuffer()
+    buffer.type("4.")
+    #expect(buffer.display == "4.")
+    buffer.type("3")
+    #expect(buffer.kana == "4.3")
+    // Deleting the 3 lets the . wait again.
+    buffer.deleteBackward()
+    #expect(buffer.display == "4.")
+    buffer.type("a")
+    #expect(buffer.kana == "4。あ")
+    buffer.deleteBackward()
+    buffer.type("5")
+    #expect(buffer.kana == "4.5")
+    buffer.deleteBackward()
+    buffer.deleteBackward()
+    #expect(buffer.display == "4")
+
+    var composer = Composer()
+    press(&composer, .text("4.3"))
+    #expect(composer.marked == "4.3")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "4.3")
+    press(&composer, .text("100."), .enter)
+    #expect(composer.takeCommitted() == "100。")
+}
+
 @Test func marksFollowTheStyle() {
     #expect(kana("nani!?") == "なに！？")
     #expect(kana("nani!?", style: SymbolStyle(marks: .half)) == "なに!?")
