@@ -332,11 +332,12 @@ func romaji(_ keys: String) -> RomajiBuffer {
     #expect(composer.marked == "かんじ" && composer.page == nil)
 }
 
-@Test func listShowsWhatEnterCommits() {
+@Test func listStartsWithTheShownText() {
     var composer = english()
     press(&composer, .text("git"))
+    // The shown text first, pending keys included; what Enter commits next.
     #expect(composer.marked == "ぎt")
-    #expect(composer.suggestions.first == "git")
+    #expect(Array(composer.suggestions.prefix(2)) == ["ぎt", "git"])
     // The first row is not shown yet: Space takes it rather than skipping it.
     press(&composer, .space)
     #expect(composer.marked == "git" && composer.showsCandidates)
