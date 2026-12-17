@@ -11,7 +11,10 @@ use ryu_core::{PairTable, Scorer, Vocab};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "ryu", about = "Distance-bucketed PMI tables for homophone choice")]
+#[command(
+    name = "ryu",
+    about = "Distance-bucketed PMI tables for homophone choice"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -225,8 +228,24 @@ enum Command {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Vocab { counts, homophones, top, extra, out } => build::vocab(&counts, &homophones, top, &extra, &out),
-        Command::Count { vocab, out, partitions, flush_entries, threads, context_top, skip_function, max_bytes, inputs } => {
+        Command::Vocab {
+            counts,
+            homophones,
+            top,
+            extra,
+            out,
+        } => build::vocab(&counts, &homophones, top, &extra, &out),
+        Command::Count {
+            vocab,
+            out,
+            partitions,
+            flush_entries,
+            threads,
+            context_top,
+            skip_function,
+            max_bytes,
+            inputs,
+        } => {
             if inputs.is_empty() {
                 bail!("no corpus files given");
             }
@@ -245,35 +264,81 @@ fn main() -> Result<()> {
                 },
             )
         }
-        Command::Merge { dir, min_count, parallel, keep_runs } => count::merge(&dir, min_count, parallel, keep_runs),
-        Command::Table { vocab, counts, min_count, k0, epsilon, out } => build::table(
+        Command::Merge {
+            dir,
+            min_count,
+            parallel,
+            keep_runs,
+        } => count::merge(&dir, min_count, parallel, keep_runs),
+        Command::Table {
+            vocab,
+            counts,
+            min_count,
+            k0,
+            epsilon,
+            out,
+        } => build::table(
             &vocab,
             &counts,
-            &build::TableOptions { min_count, k0, epsilon, ..Default::default() },
+            &build::TableOptions {
+                min_count,
+                k0,
+                epsilon,
+                ..Default::default()
+            },
             &out,
         ),
-        Command::Prune { table, homophones, delta, out } => build::prune(&table, &homophones, delta, &out),
+        Command::Prune {
+            table,
+            homophones,
+            delta,
+            out,
+        } => build::prune(&table, &homophones, delta, &out),
         Command::Inspect { table, word, top } => inspect(&table, word.as_deref(), top),
-        Command::Query { table, left, right, cands, params } => {
+        Command::Query {
+            table,
+            left,
+            right,
+            cands,
+            params,
+        } => {
             let table = PairTable::load(&table)?;
             let scorer = Scorer::new(&table, eval::load_params(params.as_deref())?);
             query(&scorer, &left, &right, &cands)
         }
-        Command::Eval { table, params, set, differences, errors, predictions, json, cases } => {
+        Command::Eval {
+            table,
+            params,
+            set,
+            differences,
+            errors,
+            predictions,
+            json,
+            cases,
+        } => {
             let table = PairTable::load(&table)?;
             let scorer = Scorer::new(&table, eval::load_params(params.as_deref())?);
             let mut cases = eval::load(&cases)?;
             if !set.is_empty() {
                 cases.retain(|c| set.contains(&c.case.set));
             }
-            let report = eval::evaluate(&scorer, &cases, differences.as_deref(), errors.as_deref(), predictions.as_deref())?;
+            let report = eval::evaluate(
+                &scorer,
+                &cases,
+                differences.as_deref(),
+                errors.as_deref(),
+                predictions.as_deref(),
+            )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 print!("{}", eval::summary(&report));
                 println!("errors (table): {}", report["errors"]);
-                println!("table p50/p95: {:.0}/{:.0} µs", report["table_us"]["p50"].as_f64().unwrap_or(0.0),
-                    report["table_us"]["p95"].as_f64().unwrap_or(0.0));
+                println!(
+                    "table p50/p95: {:.0}/{:.0} µs",
+                    report["table_us"]["p50"].as_f64().unwrap_or(0.0),
+                    report["table_us"]["p95"].as_f64().unwrap_or(0.0)
+                );
             }
             Ok(())
         }
@@ -309,19 +374,36 @@ fn main() -> Result<()> {
         Command::Record { dict, out, sources } => {
             let started = std::time::Instant::now();
             let dictionary = ryu_core::lattice::Dictionary::load(&dict)?;
-            eprintln!("dictionary: {} entries in {:.1}s", dictionary.len(), started.elapsed().as_secs_f64());
+            eprintln!(
+                "dictionary: {} entries in {:.1}s",
+                dictionary.len(),
+                started.elapsed().as_secs_f64()
+            );
             record::record(&dictionary, &sources, &out)
         }
         Command::Convert { dict, n, reading } => {
             let dictionary = ryu_core::lattice::Dictionary::load(&dict)?;
             for path in dictionary.convert(&reading, n) {
-                let words: Vec<String> = path.nodes.iter().map(|w| format!("{}/{}", w.surface, w.cost)).collect();
+                let words: Vec<String> = path
+                    .nodes
+                    .iter()
+                    .map(|w| format!("{}/{}", w.surface, w.cost))
+                    .collect();
                 println!("{:>6}  {}  [{}]", path.cost, path.text(), words.join(" "));
             }
             println!("{}", record::span(&dictionary, &reading, "", "")["slots"]);
             Ok(())
         }
-        Command::Fit { table, params, set, epochs, rate, min_support, out, cases } => {
+        Command::Fit {
+            table,
+            params,
+            set,
+            epochs,
+            rate,
+            min_support,
+            out,
+            cases,
+        } => {
             let table = PairTable::load(&table)?;
             let params = eval::load_params(params.as_deref())?;
             let mut cases = eval::load(&cases)?;
@@ -331,7 +413,14 @@ fn main() -> Result<()> {
             }
             train::fit(&table, params, &cases, epochs, rate, min_support, &out)
         }
-        Command::Tune { table, params, set, sweeps, out, cases } => {
+        Command::Tune {
+            table,
+            params,
+            set,
+            sweeps,
+            out,
+            cases,
+        } => {
             let table = PairTable::load(&table)?;
             let mut scorer = Scorer::new(&table, eval::load_params(params.as_deref())?);
             let mut cases = eval::load(&cases)?;
@@ -340,7 +429,10 @@ fn main() -> Result<()> {
                 bail!("no cases in set {set}");
             }
             eval::tune(&mut scorer, &cases, sweeps);
-            std::fs::write(&out, serde_json::to_string_pretty(&eval::ParamsFile::from(scorer.params))? + "\n")?;
+            std::fs::write(
+                &out,
+                serde_json::to_string_pretty(&eval::ParamsFile::from(scorer.params))? + "\n",
+            )?;
             eprintln!("wrote {}", out.display());
             Ok(())
         }
@@ -351,8 +443,17 @@ fn inspect(path: &PathBuf, word: Option<&str>, top: usize) -> Result<()> {
     let table = PairTable::load(path)?;
     let vocab = table.vocab();
     let size = std::fs::metadata(path)?.len();
-    let homophones = (0..vocab.len() as u32).filter(|&id| vocab.is_homophone(id)).count();
-    println!("{}: {:.1} MB, vocab {} ({} homophones), {} entries", path.display(), size as f64 / 1e6, vocab.len(), homophones, table.len());
+    let homophones = (0..vocab.len() as u32)
+        .filter(|&id| vocab.is_homophone(id))
+        .count();
+    println!(
+        "{}: {:.1} MB, vocab {} ({} homophones), {} entries",
+        path.display(),
+        size as f64 / 1e6,
+        vocab.len(),
+        homophones,
+        table.len()
+    );
     let mut histogram = [[0u64; 8]; BUCKETS];
     for a in 0..vocab.len() as u32 {
         for (_, k, value) in table.row(a) {
@@ -366,9 +467,13 @@ fn inspect(path: &PathBuf, word: Option<&str>, top: usize) -> Result<()> {
     }
     if let Some(word) = word {
         let normalized = ryu_core::normalize::normalize(word);
-        let Some(id) = vocab.get(&normalized) else { bail!("{word} is not in the vocabulary") };
-        let mut after: Vec<(f32, String)> =
-            table.row(id).map(|(b, k, v)| (v, format!("{word} …{k}… {}", vocab.surface(b)))).collect();
+        let Some(id) = vocab.get(&normalized) else {
+            bail!("{word} is not in the vocabulary")
+        };
+        let mut after: Vec<(f32, String)> = table
+            .row(id)
+            .map(|(b, k, v)| (v, format!("{word} …{k}… {}", vocab.surface(b))))
+            .collect();
         let mut before: Vec<(f32, String)> = Vec::new();
         for a in 0..vocab.len() as u32 {
             for k in 0..BUCKETS as u8 {
@@ -398,8 +503,14 @@ fn query(scorer: &Scorer, left: &str, right: &str, cands: &str) -> Result<()> {
     let vocab = table.vocab();
     let context = scorer.context(left, right);
     let show = |id: Option<u32>| id.map_or("?".to_string(), |id| vocab.surface(id).to_string());
-    println!("left:  {:?}", context.left.iter().map(|&i| show(i)).collect::<Vec<_>>());
-    println!("right: {:?}", context.right.iter().map(|&i| show(i)).collect::<Vec<_>>());
+    println!(
+        "left:  {:?}",
+        context.left.iter().map(|&i| show(i)).collect::<Vec<_>>()
+    );
+    println!(
+        "right: {:?}",
+        context.right.iter().map(|&i| show(i)).collect::<Vec<_>>()
+    );
     for candidate in cands.split(',') {
         let Some(x) = scorer.word_id(candidate) else {
             println!("{candidate}: not in vocabulary");

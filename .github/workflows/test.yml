@@ -1,0 +1,42 @@
+# テスト。言語ごとにジョブを分け、どこで落ちたかがチェック名（test / rust など）で分かるようにする。
+# data/ は git 管理外なので、ここでは data/ がなくても動くテストだけが走る
+# （mac の partsOfSpeechMatchMozcIDs は data/mozc/id.def がなければ何もせずに通る）。
+#
+# 手元で同じことをする:
+#   cargo test --workspace --locked
+#   swift test --package-path mac
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同じ PR に続けて push したら、古い回は止める。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+  swift:
+    name: swift
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - name: swift test
+        run: swift test --package-path mac

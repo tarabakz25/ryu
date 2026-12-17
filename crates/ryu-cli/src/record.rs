@@ -46,7 +46,8 @@ fn word(node: &Node) -> Value {
 }
 
 fn has_kanji(text: &str) -> bool {
-    text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '々')
+    text.chars()
+        .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c) || c == '々')
 }
 
 /// Stand-in for MoodConversion.isTopical: a self-standing content word in kanji.
@@ -132,8 +133,8 @@ pub fn record(dictionary: &Dictionary, sources: &[impl AsRef<Path>], output: &Pa
             if line.trim().is_empty() {
                 continue;
             }
-            let case: Source =
-                serde_json::from_str(line).with_context(|| format!("{}:{}", path.display(), number + 1))?;
+            let case: Source = serde_json::from_str(line)
+                .with_context(|| format!("{}:{}", path.display(), number + 1))?;
             if case.layout.as_ref().is_none_or(Value::is_null) {
                 cases.push(case);
             }
@@ -160,7 +161,9 @@ pub fn record(dictionary: &Dictionary, sources: &[impl AsRef<Path>], output: &Pa
         .zip(&lines)
         .filter(|(c, l)| {
             let v: Value = serde_json::from_str(l).unwrap();
-            v["spans"][0]["ordinary"][0].as_str().is_some_and(|t| c.expected.iter().any(|e| e == t))
+            v["spans"][0]["ordinary"][0]
+                .as_str()
+                .is_some_and(|t| c.expected.iter().any(|e| e == t))
         })
         .count();
     eprintln!(

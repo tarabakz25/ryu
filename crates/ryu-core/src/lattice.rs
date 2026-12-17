@@ -79,12 +79,19 @@ impl Dictionary {
             let text = fs::read_to_string(dir.join(format!("dictionary{index:02}.txt")))?;
             for line in text.lines() {
                 let mut fields = line.split('\t');
-                let (Some(reading), Some(lid), Some(rid), Some(cost), Some(surface)) =
-                    (fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
-                else {
+                let (Some(reading), Some(lid), Some(rid), Some(cost), Some(surface)) = (
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                    fields.next(),
+                ) else {
                     continue;
                 };
-                let parse = |v: &str| v.parse::<i32>().map_err(|e| invalid(format!("{line}: {e}")));
+                let parse = |v: &str| {
+                    v.parse::<i32>()
+                        .map_err(|e| invalid(format!("{line}: {e}")))
+                };
                 let entry = Entry {
                     surface: surface.into(),
                     lid: parse(lid)? as u16,
@@ -106,16 +113,31 @@ impl Dictionary {
             .parse()
             .map_err(|e| invalid(format!("connection size: {e}")))?;
         let matrix: Vec<i16> = lines
-            .map(|l| l.trim().parse::<i32>().map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16))
+            .map(|l| {
+                l.trim()
+                    .parse::<i32>()
+                    .map(|v| v.clamp(i16::MIN as i32, i16::MAX as i32) as i16)
+            })
             .collect::<Result<_, _>>()
             .map_err(|e| invalid(format!("connection: {e}")))?;
         if matrix.len() != size * size {
-            return Err(invalid(format!("connection has {} costs, expected {}", matrix.len(), size * size)));
+            return Err(invalid(format!(
+                "connection has {} costs, expected {}",
+                matrix.len(),
+                size * size
+            )));
         }
-        let (mut pos, mut pos2) = (vec![Box::<str>::from(""); size], vec![Box::<str>::from(""); size]);
+        let (mut pos, mut pos2) = (
+            vec![Box::<str>::from(""); size],
+            vec![Box::<str>::from(""); size],
+        );
         for line in fs::read_to_string(dir.join("id.def"))?.lines() {
-            let Some((id, features)) = line.split_once(' ') else { continue };
-            let Ok(id) = id.parse::<usize>() else { continue };
+            let Some((id, features)) = line.split_once(' ') else {
+                continue;
+            };
+            let Ok(id) = id.parse::<usize>() else {
+                continue;
+            };
             if id < size {
                 let mut parts = features.split(',');
                 pos[id] = parts.next().unwrap_or("").into();
@@ -124,8 +146,16 @@ impl Dictionary {
         }
         let unknown_id = (0..size)
             .find(|&i| &*pos[i] == "名詞" && &*pos2[i] == "一般")
-            .ok_or_else(|| invalid("id.def has no 名詞,一般".into()))? as u16;
-        Ok(Self { words, matrix, size, pos, pos2, unknown_id })
+            .ok_or_else(|| invalid("id.def has no 名詞,一般".into()))?
+            as u16;
+        Ok(Self {
+            words,
+            matrix,
+            size,
+            pos,
+            pos2,
+            unknown_id,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -168,25 +198,33 @@ impl Dictionary {
                 for entry in self.lookup(&key) {
                     found = true;
                     ends[end].push(nodes.len());
-                    nodes.push((start, end, Node {
-                        surface: entry.surface.to_string(),
-                        reading: key.clone(),
-                        lid: entry.lid,
-                        rid: entry.rid,
-                        cost: entry.cost as i32,
-                    }));
+                    nodes.push((
+                        start,
+                        end,
+                        Node {
+                            surface: entry.surface.to_string(),
+                            reading: key.clone(),
+                            lid: entry.lid,
+                            rid: entry.rid,
+                            cost: entry.cost as i32,
+                        },
+                    ));
                 }
             }
             if !found {
                 let surface = chars[start].to_string();
                 ends[start + 1].push(nodes.len());
-                nodes.push((start, start + 1, Node {
-                    surface: surface.clone(),
-                    reading: surface,
-                    lid: self.unknown_id,
-                    rid: self.unknown_id,
-                    cost: UNKNOWN_COST,
-                }));
+                nodes.push((
+                    start,
+                    start + 1,
+                    Node {
+                        surface: surface.clone(),
+                        reading: surface,
+                        lid: self.unknown_id,
+                        rid: self.unknown_id,
+                        cost: UNKNOWN_COST,
+                    },
+                ));
             }
         }
         // Forward: best cost from BOS through each node (inclusive).
@@ -238,7 +276,13 @@ impl Dictionary {
             let g = self.connection(nodes[i].2.rid, 0) + nodes[i].2.cost;
             let f = forward[i] + g - nodes[i].2.cost;
             heap.push(Item(f, states.len()));
-            states.push(State { f, g, node: i, next: None, complete: false });
+            states.push(State {
+                f,
+                g,
+                node: i,
+                next: None,
+                complete: false,
+            });
         }
         let mut out: Vec<Conversion> = Vec::new();
         let mut seen: Vec<String> = Vec::new();
@@ -256,7 +300,10 @@ impl Dictionary {
                     path.push(nodes[states[c].node].2.clone());
                     cursor = states[c].next;
                 }
-                let candidate = Conversion { nodes: path, cost: states[s].f };
+                let candidate = Conversion {
+                    nodes: path,
+                    cost: states[s].f,
+                };
                 let text = candidate.text();
                 if !seen.contains(&text) {
                     seen.push(text);
@@ -268,7 +315,13 @@ impl Dictionary {
             if *start == 0 {
                 let total = g + self.connection(0, current.lid);
                 heap.push(Item(total, states.len()));
-                states.push(State { f: total, g: total, node, next: states[s].next, complete: true });
+                states.push(State {
+                    f: total,
+                    g: total,
+                    node,
+                    next: states[s].next,
+                    complete: true,
+                });
                 continue;
             }
             for &p in &ends[*start] {
@@ -279,7 +332,13 @@ impl Dictionary {
                 let g2 = g + self.connection(previous.rid, current.lid) + previous.cost;
                 let f = forward[p] + g2 - previous.cost;
                 heap.push(Item(f, states.len()));
-                states.push(State { f, g: g2, node: p, next: Some(s), complete: false });
+                states.push(State {
+                    f,
+                    g: g2,
+                    node: p,
+                    next: Some(s),
+                    complete: false,
+                });
             }
         }
         out
@@ -293,7 +352,12 @@ mod tests {
     /// Two words, two readings, a 3×3 matrix (id 0 = BOS/EOS).
     fn tiny() -> Dictionary {
         let mut words: FxHashMap<Box<str>, Vec<Entry>> = FxHashMap::default();
-        let e = |s: &str, id: u16, cost: i16| Entry { surface: s.into(), lid: id, rid: id, cost };
+        let e = |s: &str, id: u16, cost: i16| Entry {
+            surface: s.into(),
+            lid: id,
+            rid: id,
+            cost,
+        };
         words.insert("き".into(), vec![e("木", 1, 100), e("気", 1, 200)]);
         words.insert("の".into(), vec![e("の", 2, 10)]);
         words.insert("きの".into(), vec![e("昨日", 1, 500)]);
@@ -312,7 +376,14 @@ mod tests {
         let paths = tiny().convert("きの", 10);
         let got: Vec<(String, i32)> = paths.iter().map(|p| (p.text(), p.cost)).collect();
         // 木の: 100+50+10 = 160; 気の: 260; 昨日: 500.
-        assert_eq!(got, vec![("木の".into(), 160), ("気の".into(), 260), ("昨日".into(), 500)]);
+        assert_eq!(
+            got,
+            vec![
+                ("木の".into(), 160),
+                ("気の".into(), 260),
+                ("昨日".into(), 500)
+            ]
+        );
     }
 
     #[test]

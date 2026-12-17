@@ -17,13 +17,13 @@
 use crate::count::{NONE, pack, unpack};
 use anyhow::{Context as _, Result, bail};
 use rayon::prelude::*;
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use ryu_core::bucket::{MAX_DISTANCE, bucket};
 use ryu_core::normalize::normalize;
 use ryu_core::resolve::Params;
 use ryu_core::table::TableWriter;
 use ryu_core::tokenizer::Scratch;
 use ryu_core::{PairTable, Tokenizer};
-use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde::Serialize;
 use std::fs::{self, File};
 use std::hash::Hasher;
@@ -58,13 +58,22 @@ struct Groups {
 fn load_groups(table: &PairTable, path: &Path, kana: bool) -> Result<Groups> {
     let vocab = table.vocab();
     let mut by_key: FxHashMap<String, (String, Vec<u32>)> = FxHashMap::default();
-    for line in fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?.lines() {
+    for line in fs::read_to_string(path)
+        .with_context(|| format!("read {}", path.display()))?
+        .lines()
+    {
         let mut fields = line.split('\t');
-        let (Some(surface), Some(reading), Some(group)) = (fields.next(), fields.next(), fields.next()) else {
+        let (Some(surface), Some(reading), Some(group)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
             continue;
         };
-        let Some(id) = vocab.get(&normalize(surface)) else { continue };
-        let entry = by_key.entry(group.to_string()).or_insert_with(|| (normalize(reading), Vec::new()));
+        let Some(id) = vocab.get(&normalize(surface)) else {
+            continue;
+        };
+        let entry = by_key
+            .entry(group.to_string())
+            .or_insert_with(|| (normalize(reading), Vec::new()));
         if !entry.1.contains(&id) {
             entry.1.push(id);
         }
@@ -180,7 +189,14 @@ impl Score {
 
 impl Model<'_> {
     /// Utilities of every spelling of `members` for the word at `i`.
-    fn utilities(&self, ids: &[u32], i: usize, members: &[u32], extra: &dyn Fn(u64) -> f32, out: &mut Vec<f32>) {
+    fn utilities(
+        &self,
+        ids: &[u32],
+        i: usize,
+        members: &[u32],
+        extra: &dyn Fn(u64) -> f32,
+        out: &mut Vec<f32>,
+    ) {
         let vocab = self.table.vocab();
         let first = vocab.cost(members[0]);
         out.clear();
@@ -210,7 +226,9 @@ impl Model<'_> {
                     found += m * (self.table.get(x, c, k) + extra(pack(x, c, k)));
                 }
             }
-            out.push(-(vocab.cost(x) - first).max(0.0) / self.params.scale + self.params.lambda * found);
+            out.push(
+                -(vocab.cost(x) - first).max(0.0) / self.params.scale + self.params.lambda * found,
+            );
         }
     }
 
@@ -223,7 +241,11 @@ impl Model<'_> {
                 best = index;
             }
         }
-        if best != 0 && values[best] - values[0] > self.params.margin { best } else { 0 }
+        if best != 0 && values[best] - values[0] > self.params.margin {
+            best
+        } else {
+            0
+        }
     }
 
     /// Score one line; with `updates`, collect the corrections it calls for.
@@ -241,7 +263,9 @@ impl Model<'_> {
             if gold == NONE {
                 continue;
             }
-            let Some(groups) = self.groups.of.get(&gold) else { continue };
+            let Some(groups) = self.groups.of.get(&gold) else {
+                continue;
+            };
             for &group in groups {
                 let members = &self.groups.members[group as usize];
                 let answer = members.iter().position(|&m| m == gold).unwrap();
@@ -250,7 +274,9 @@ impl Model<'_> {
                 score.questions += 1;
                 score.prior += (answer == 0) as u64;
                 score.model += (chosen == answer) as u64;
-                let Some(updates) = updates.as_deref_mut() else { continue };
+                let Some(updates) = updates.as_deref_mut() else {
+                    continue;
+                };
                 let rival = if chosen != answer {
                     chosen
                 } else if gamma > 0.0 {
@@ -266,8 +292,9 @@ impl Model<'_> {
                     continue;
                 };
                 let (good, bad) = (members[answer], members[rival]);
-                for j in i.saturating_sub(MAX_DISTANCE)..(i + 1 + MAX_DISTANCE).min(ids.len()) {
-                    let c = ids[j];
+                let start = i.saturating_sub(MAX_DISTANCE);
+                let stop = (i + 1 + MAX_DISTANCE).min(ids.len());
+                for (j, &c) in ids[..stop].iter().enumerate().skip(start) {
                     if j == i || c == NONE {
                         continue;
                     }
@@ -292,7 +319,9 @@ impl Model<'_> {
     fn measure(&self, lines: &[Vec<u32>], extra: &(dyn Fn(u64) -> f32 + Sync)) -> Score {
         lines
             .par_iter()
-            .map_init(Vec::new, |values, ids| self.line(ids, extra, 0.0, 0.0, values, None))
+            .map_init(Vec::new, |values, ids| {
+                self.line(ids, extra, 0.0, 0.0, values, None)
+            })
             .reduce(Score::default, Score::add)
     }
 }
@@ -338,7 +367,11 @@ pub fn train(
     let mut train_lines = tokenize(table, train_text);
     let held_lines = tokenize(table, held_text);
     eprintln!("tokenized in {:.0}s", started.elapsed().as_secs_f64());
-    let model = Model { table, params, groups };
+    let model = Model {
+        table,
+        params,
+        groups,
+    };
 
     let none = |_: u64| 0.0f32;
     let holdout_before = model.measure(&held_lines, &none);
@@ -352,7 +385,10 @@ pub fn train(
         // Same shuffle for the same epoch: order by a hash of index and epoch.
         let mut order: Vec<usize> = (0..train_lines.len()).collect();
         order.sort_by_key(|&i| mix(i as u64 ^ ((epoch as u64 + 1) << 40)));
-        train_lines = order.into_iter().map(|i| std::mem::take(&mut train_lines[i])).collect();
+        train_lines = order
+            .into_iter()
+            .map(|i| std::mem::take(&mut train_lines[i]))
+            .collect();
         let mut total = Score::default();
         for batch in train_lines.chunks(options.batch_lines) {
             let current = |key: u64| delta.get(&key).map_or(0.0, |d| d.0);
@@ -360,7 +396,14 @@ pub fn train(
                 .par_iter()
                 .map_init(Vec::new, |values, ids| {
                     let mut updates = Vec::new();
-                    let score = model.line(ids, &current, options.gamma, options.rate, values, Some(&mut updates));
+                    let score = model.line(
+                        ids,
+                        &current,
+                        options.gamma,
+                        options.rate,
+                        values,
+                        Some(&mut updates),
+                    );
                     (score, updates)
                 })
                 .reduce(
@@ -438,7 +481,11 @@ fn show(score: Score) -> String {
 
 /// Counted table plus corrections, in the same format. New pairs need a
 /// correction of at least `min_new`.
-pub fn merge(table: &PairTable, corrections: &FxHashMap<u64, f32>, min_new: f32) -> (TableWriter, usize, usize, usize) {
+pub fn merge(
+    table: &PairTable,
+    corrections: &FxHashMap<u64, f32>,
+    min_new: f32,
+) -> (TableWriter, usize, usize, usize) {
     let mut sorted: Vec<(u64, f32)> = corrections.iter().map(|(&k, &v)| (k, v)).collect();
     sorted.sort_unstable_by_key(|e| e.0);
     let mut writer = TableWriter::new(table.vocab(), table.scale());
@@ -509,10 +556,15 @@ pub fn fit(
     // Distinct cases that updated each pair. A pair only one sentence asks for
     // memorises that sentence; --min-support keeps those out of the table.
     let mut support: FxHashMap<u64, FxHashSet<u32>> = FxHashMap::default();
-    let supported = |corrections: &FxHashMap<u64, f32>, support: &FxHashMap<u64, FxHashSet<u32>>| {
+    let supported = |corrections: &FxHashMap<u64, f32>,
+                     support: &FxHashMap<u64, FxHashSet<u32>>| {
         corrections
             .iter()
-            .filter(|(key, _)| support.get(key).is_some_and(|cases| cases.len() >= min_support))
+            .filter(|(key, _)| {
+                support
+                    .get(key)
+                    .is_some_and(|cases| cases.len() >= min_support)
+            })
             .map(|(&k, &v)| (k, v))
             .collect::<FxHashMap<u64, f32>>()
     };
@@ -524,7 +576,10 @@ pub fn fit(
         let mut updates: Vec<(u64, f32)> = Vec::new();
         for (index, prepared) in cases.iter().enumerate() {
             let case = &prepared.case;
-            if case.layout.is_some() || prepared.spans.len() != 1 || prepared.spans[0].pool.is_empty() {
+            if case.layout.is_some()
+                || prepared.spans.len() != 1
+                || prepared.spans[0].pool.is_empty()
+            {
                 continue;
             }
             let span = &prepared.spans[0];
@@ -536,7 +591,9 @@ pub fn fit(
                 continue;
             }
             wrong += 1;
-            let Some(gold) = pool.iter().find(|c| case.expected.contains(&c.text)) else { continue };
+            let Some(gold) = pool.iter().find(|c| case.expected.contains(&c.text)) else {
+                continue;
+            };
             fixable += 1;
             for (sign, candidate) in [(1.0, gold), (-1.0, chosen)] {
                 for (a, b, k) in scorer.candidate_pairs(candidate, &context) {
@@ -564,7 +621,10 @@ pub fn fit(
             corrections.len()
         );
     }
-    let averaged: FxHashMap<u64, f32> = sum.into_iter().map(|(k, v)| (k, v / epochs as f32)).collect();
+    let averaged: FxHashMap<u64, f32> = sum
+        .into_iter()
+        .map(|(k, v)| (k, v / epochs as f32))
+        .collect();
     let averaged = supported(&averaged, &support);
     let (writer, changed, added, removed) = merge(table, &averaged, 0.0);
     let entries = writer.len();
@@ -586,7 +646,14 @@ mod tests {
     #[test]
     fn merge_adds_and_changes_in_order() {
         let vocab = Vocab::build(
-            ["a", "b", "c", "d"].iter().map(|s| VocabEntry { surface: s.to_string(), cost: 1.0, flags: 1 }).collect(),
+            ["a", "b", "c", "d"]
+                .iter()
+                .map(|s| VocabEntry {
+                    surface: s.to_string(),
+                    cost: 1.0,
+                    flags: 1,
+                })
+                .collect(),
         )
         .unwrap();
         let mut writer = TableWriter::new(&vocab, 1.0 / 16.0);

@@ -74,14 +74,15 @@ impl<'v> Tokenizer<'v> {
         let trie = self.vocab.trie();
         let mut key = String::new();
 
-        let mut relax = |best: &mut Vec<f32>, start: usize, end: usize, cost: f32, id: Option<u32>| {
-            let total = best[start] + cost;
-            if total < best[end] {
-                best[end] = total;
-                from[end] = start as u32;
-                ids[end] = id;
-            }
-        };
+        let mut relax =
+            |best: &mut Vec<f32>, start: usize, end: usize, cost: f32, id: Option<u32>| {
+                let total = best[start] + cost;
+                if total < best[end] {
+                    best[end] = total;
+                    from[end] = start as u32;
+                    ids[end] = id;
+                }
+            };
 
         for start in 0..n {
             if !best[start].is_finite() {
@@ -121,7 +122,11 @@ impl<'v> Tokenizer<'v> {
             }
             // Dictionary words may not run into Latin text or whitespace.
             let mut limit = start;
-            while limit < n && limit - start < MAX_LENGTH && !is_latin(chars[limit]) && !chars[limit].is_whitespace() {
+            while limit < n
+                && limit - start < MAX_LENGTH
+                && !is_latin(chars[limit])
+                && !chars[limit].is_whitespace()
+            {
                 limit += 1;
             }
             for (id, length) in trie.common_prefix_search(chars[start..limit].iter().copied()) {
@@ -141,7 +146,11 @@ impl<'v> Tokenizer<'v> {
         while end > 0 {
             let begin = from[end] as usize;
             if ids[end] != Some(u32::MAX) {
-                out.push(Token { start: begin as u32, end: end as u32, id: ids[end] });
+                out.push(Token {
+                    start: begin as u32,
+                    end: end as u32,
+                    id: ids[end],
+                });
             }
             end = begin;
         }
@@ -168,8 +177,17 @@ mod tests {
             ("node", 10.0),
             ("で", 2.0),
         ];
-        Vocab::build(words.iter().map(|&(s, c)| VocabEntry { surface: s.into(), cost: c, flags: 0 }).collect())
-            .unwrap()
+        Vocab::build(
+            words
+                .iter()
+                .map(|&(s, c)| VocabEntry {
+                    surface: s.into(),
+                    cost: c,
+                    flags: 0,
+                })
+                .collect(),
+        )
+        .unwrap()
     }
 
     fn surfaces(tokenizer: &Tokenizer, text: &str) -> Vec<String> {
@@ -186,7 +204,10 @@ mod tests {
     fn prefers_dictionary_words() {
         let vocab = vocab();
         let tokenizer = Tokenizer::new(&vocab);
-        assert_eq!(surfaces(&tokenizer, "洗濯機に入れる"), ["洗濯機", "に", "入れる"]);
+        assert_eq!(
+            surfaces(&tokenizer, "洗濯機に入れる"),
+            ["洗濯機", "に", "入れる"]
+        );
         assert_eq!(surfaces(&tokenizer, "洗濯を"), ["洗濯", "を"]);
     }
 
@@ -208,7 +229,10 @@ mod tests {
     fn unknown_katakana_is_grouped_and_spaces_dropped() {
         let vocab = vocab();
         let tokenizer = Tokenizer::new(&vocab);
-        assert_eq!(surfaces(&tokenizer, "ワイドスクリーン を"), ["ワイドスクリーン", "を"]);
+        assert_eq!(
+            surfaces(&tokenizer, "ワイドスクリーン を"),
+            ["ワイドスクリーン", "を"]
+        );
         assert_eq!(surfaces(&tokenizer, "  "), Vec::<String>::new());
     }
 }

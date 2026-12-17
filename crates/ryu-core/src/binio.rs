@@ -43,7 +43,7 @@ pub fn put_f32(buffer: &mut Vec<u8>, value: f32) {
 }
 
 pub fn pad4(buffer: &mut Vec<u8>) {
-    while buffer.len() % 4 != 0 {
+    while !buffer.len().is_multiple_of(4) {
         buffer.push(0);
     }
 }
@@ -76,12 +76,22 @@ impl<'a> Reader<'a> {
 
     pub fn u32s(&mut self, count: usize) -> Result<Vec<u32>, FormatError> {
         let bytes = self.bytes(count.checked_mul(4).ok_or(FormatError::Invalid("count"))?)?;
-        Ok(bytes.chunks_exact(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| u32::from_le_bytes(c))
+            .collect())
     }
 
     pub fn f32s(&mut self, count: usize) -> Result<Vec<f32>, FormatError> {
         let bytes = self.bytes(count.checked_mul(4).ok_or(FormatError::Invalid("count"))?)?;
-        Ok(bytes.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect())
+        Ok(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&c| f32::from_le_bytes(c))
+            .collect())
     }
 
     pub fn align4(&mut self) {
