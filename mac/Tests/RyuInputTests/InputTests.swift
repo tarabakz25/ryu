@@ -311,6 +311,25 @@ func english() -> Composer {
     #expect(composer.page?.candidates == ["まで", "made", "マデ"])
 }
 
+@Test func spaceAfterEnglishCommits() {
+    var composer = english()
+    press(&composer, .text("react"), .space)
+    #expect(composer.takeCommitted() == "React" && !composer.isComposing)
+    // Still ぎt on screen: Space commits what Enter would.
+    press(&composer, .text("git"), .space)
+    #expect(composer.takeCommitted() == "git")
+    press(&composer, .text("kanjitorust"), .space)
+    #expect(composer.takeCommitted() == "かんじとrust")
+    // Ending in Japanese: Space converts.
+    press(&composer, .text("reactwo"), .space)
+    #expect(composer.takeCommitted() == "" && composer.conversion != nil)
+    composer.cancel()
+    // Live conversion off: Space converts the kana.
+    composer.live = false
+    press(&composer, .text("react"), .space)
+    #expect(composer.takeCommitted() == "" && composer.conversion != nil)
+}
+
 @Test func englishEditing() {
     var composer = english()
     press(&composer, .text("react"), .backspace)
@@ -360,11 +379,16 @@ func romaji(_ keys: String) -> RomajiBuffer {
     // The shown text first, pending keys included; what Enter commits next.
     #expect(composer.marked == "ぎt")
     #expect(Array(composer.suggestions.prefix(2)) == ["ぎt", "git"])
-    // The first row is not shown yet: Space takes it rather than skipping it.
+    // English at the end: Space commits it.
     press(&composer, .space)
-    #expect(composer.marked == "git" && composer.showsCandidates)
-    press(&composer, .enter)
     #expect(composer.takeCommitted() == "git")
+
+    // The first row is not shown yet: Space takes it rather than skipping it.
+    press(&composer, .text("kan"))
+    #expect(composer.marked == "蚊n")
+    #expect(Array(composer.suggestions.prefix(2)) == ["蚊n", "缶"])
+    press(&composer, .space)
+    #expect(composer.marked == "缶" && composer.showsCandidates)
 }
 
 @Test func listCanBeTurnedOff() {
@@ -471,6 +495,45 @@ func kana(_ keys: String, style: SymbolStyle) -> String {
         #expect(kana("ko-hi-,ocha.", style: SymbolStyle(punctuation: punctuation)) == text)
     }
     #expect(kana("ko-hi-,ocha.") == "こーひー、おちゃ。")
+}
+
+@Test func punctuationBetweenDigitsStaysAsTyped() {
+    #expect(kana("4.3") == "4.3")
+    #expect(kana("1,000en") == "1,000えん")
+    #expect(kana("4.3", style: SymbolStyle(punctuation: .western)) == "4.3")
+    // Not before a digit: the style's marks.
+    #expect(kana("100.") == "100。")
+    #expect(kana("3,4.desu") == "3,4。です")
+    #expect(kana("4.a") == "4。あ")
+    #expect(kana("a.3") == "あ。3")
+    #expect(kana("100.", style: SymbolStyle(punctuation: .western)) == "100．")
+}
+
+@Test func punctuationAfterADigitWaits() {
+    var buffer = RomajiBuffer()
+    buffer.type("4.")
+    #expect(buffer.display == "4.")
+    buffer.type("3")
+    #expect(buffer.kana == "4.3")
+    // Deleting the 3 lets the . wait again.
+    buffer.deleteBackward()
+    #expect(buffer.display == "4.")
+    buffer.type("a")
+    #expect(buffer.kana == "4。あ")
+    buffer.deleteBackward()
+    buffer.type("5")
+    #expect(buffer.kana == "4.5")
+    buffer.deleteBackward()
+    buffer.deleteBackward()
+    #expect(buffer.display == "4")
+
+    var composer = Composer()
+    press(&composer, .text("4.3"))
+    #expect(composer.marked == "4.3")
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "4.3")
+    press(&composer, .text("100."), .enter)
+    #expect(composer.takeCommitted() == "100。")
 }
 
 @Test func marksFollowTheStyle() {

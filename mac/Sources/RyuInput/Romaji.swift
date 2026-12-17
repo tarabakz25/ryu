@@ -120,6 +120,8 @@ public struct RomajiBuffer: Equatable, Sendable {
         switch Self.lower(pending) {
         case "": return
         case "n", "nn": emit("ん", count: pending.count)
+        // 100. at the end: a sentence ends (100。).
+        case ".", ",": emit(style.symbol(pending.first!)!, count: 1)
         default: emit(pending, count: pending.count)
         }
     }
@@ -141,9 +143,11 @@ public struct RomajiBuffer: Equatable, Sendable {
             last.kana.removeLast()
             // Part of a unit is left (きゃ → き): its keys no longer apply.
             if !last.kana.isEmpty { last.keys = last.kana; last.lookahead = false; units.append(last); return }
-            // henkra ⌫ o reads へんこ: keys left as typed only waited for the
-            // deleted kana, so they wait again. Kana they became (the ん of nka) stay.
-            while let previous = units.last, previous.lookahead, previous.kana == previous.keys {
+            // henkra ⌫ o reads へんこ, 4.3 ⌫ waits again after the 4: keys that
+            // only waited for the deleted kana wait again. Kana they became
+            // (the ん of nka) stay.
+            while let previous = units.last, previous.lookahead,
+                  previous.kana == previous.keys || previous.keys == "." || previous.keys == "," {
                 pending = previous.keys + pending
                 units.removeLast()
             }
@@ -161,10 +165,25 @@ public struct RomajiBuffer: Equatable, Sendable {
         String(keys.map { $0.isASCII ? Character($0.lowercased()) : $0 })
     }
 
+    /// `.` or `,` right after a digit: it waits for the next key, and stays
+    /// as typed before another digit (4.3, 1,000) or becomes 。、 otherwise.
+    private var waitsAfterDigit: Bool {
+        guard let first = pending.first, first == "." || first == ",",
+              let last = units.last?.kana.last else { return false }
+        return last.isASCII && last.isNumber
+    }
+
     private mutating func resolve() {
         while !pending.isEmpty {
             let pending = Self.lower(self.pending)
             if pending == "nn" { return }
+            if waitsAfterDigit {
+                let chars = Array(pending)
+                guard chars.count >= 2 else { return }
+                let mark = chars[1].isASCII && chars[1].isNumber ? String(chars[0]) : style.symbol(chars[0])!
+                emit(mark, count: 1, lookahead: true)
+                continue
+            }
             if let kana = Self.table[pending], !Self.prefixes.contains(pending) {
                 emit(kana, count: pending.count)
                 continue
