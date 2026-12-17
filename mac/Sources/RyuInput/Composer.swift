@@ -191,6 +191,15 @@ public struct Composer: Sendable {
         return (convert(buffer.readings).first ?? buffer.kana, buffer.pending)
     }
 
+    /// Whether what Enter commits ends with an English word (react, kyouhagit;
+    /// not reactwo, nor made, which reads as まで).
+    private var endsWithEnglish: Bool {
+        var buffer = self.buffer
+        buffer.flush()
+        guard case .english = lexicon?.split(buffer.keys, final: true, style: style)?.last else { return false }
+        return true
+    }
+
     /// Space's list: the best split first (it may hold English), then the
     /// whole reading as Japanese, the keys as an English word, kana and katakana.
     private func candidates(_ convert: ([String]) -> [String]) -> [String] {
@@ -283,6 +292,9 @@ public struct Composer: Sendable {
         case .text(let text):
             buffer.type(text)
             refreshPreview(convert)
+        case .space where showsPreview && endsWithEnglish:
+            // react → React: Space after an English word commits it as Enter would.
+            commit(best(final: true, convert)?.text ?? buffer.kana)
         case .space, .down:
             let shown = showsPreview ? marked : nil
             let list = candidates(convert)
