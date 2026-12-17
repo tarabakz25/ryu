@@ -56,6 +56,12 @@ func kana(_ keys: String) -> String {
     #expect(retyped("konnk", then: "i") == "こんに")
     // Deleting resolved kana does not reopen anything.
     #expect(retyped("nka", then: "a") == "んあ")
+    #expect(retyped("kka", then: "a") == "っあ")
+    // Keys left as typed only waited for it: they wait again.
+    #expect(retyped("henkra", then: "o") == "へんこ")
+    #expect(retyped("kra", then: "a") == "か")
+    #expect(retyped("kkra", then: "a") == "っか")
+    #expect(retyped("krfu", then: "e") == "kれ")
 
     var buffer = RomajiBuffer()
     buffer.type("korf")
@@ -160,6 +166,22 @@ func press(_ composer: inout Composer, _ keys: Key...) -> [Bool] {
     #expect(composer.marked == "かんじ")
     press(&composer, .backspace, .backspace, .backspace)
     #expect(!composer.isComposing)
+}
+
+/// Leaving a conversion gives back the keys still pending when it began.
+@Test func leavingAConversionReopensPendingKeys() {
+    for leave in [Key.backspace, .escape, .function(7)] {
+        var composer = classic()
+        press(&composer, .text("henk"), .space, leave)
+        if leave == .function(7) { press(&composer, .backspace) }
+        press(&composer, .text("o"))
+        #expect(composer.buffer.kana == "へんこ")
+    }
+    var composer = classic()
+    press(&composer, .text("kan"), .space, .backspace)
+    #expect(composer.marked == "かn")
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "かな")
 }
 
 // MARK: live conversion

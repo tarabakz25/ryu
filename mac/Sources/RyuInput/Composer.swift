@@ -61,6 +61,9 @@ public struct Composer: Sendable {
         public var showsWindow: Bool
         /// The readings the candidates convert; nil for F6–F10, which are not learned.
         public var readings: [String]? = nil
+        /// The keys as typed, before converting resolved the pending ones:
+        /// ⌫ and Esc go back to them (henk Space ⌫ o reads へんこ).
+        public var typed: RomajiBuffer? = nil
         public var selected: String { candidates[index] }
     }
 
@@ -274,9 +277,10 @@ public struct Composer: Sendable {
 
     private mutating func composing(_ key: Key, convert: ([String]) -> [String]) -> Bool {
         if let transform = Transform(key) {
+            let typed = buffer
             buffer.flush()
             conversion = Conversion(candidates: [transform.apply(kana: buffer.kana, keys: buffer.keys)],
-                                    index: 0, showsWindow: false)
+                                    index: 0, showsWindow: false, typed: typed)
             return true
         }
         switch key {
@@ -286,12 +290,14 @@ public struct Composer: Sendable {
         case .space, .down:
             let shown = showsPreview ? marked : nil
             let list = candidates(convert)
+            let typed = buffer
             buffer.flush()
             // Live conversion already shows the first candidate: go on to the next.
             // While git still shows ぎt, the first row (git) is not shown yet: take it.
             let next = list.count > 1 && shown == list.first
             conversion = Conversion(candidates: list, index: next ? 1 : 0,
-                                    showsWindow: next || (shown != nil && list.count > 1), readings: buffer.readings)
+                                    showsWindow: next || (shown != nil && list.count > 1), readings: buffer.readings,
+                                    typed: typed)
         case .enter:
             let text = showsPreview ? best(final: true, convert)?.text : nil
             buffer.flush()
@@ -313,10 +319,16 @@ public struct Composer: Sendable {
         return true
     }
 
+    /// Back to composing the keys as they were typed.
+    private mutating func leaveConversion() {
+        if let typed = conversion?.typed { buffer = typed }
+        conversion = nil
+    }
+
     private mutating func converting(_ key: Key, convert: ([String]) -> [String]) -> Bool {
         guard var current = conversion else { return false }
         if Transform(key) != nil {
-            conversion = nil
+            leaveConversion()
             return composing(key, convert: convert)
         }
         switch key {
@@ -331,7 +343,7 @@ public struct Composer: Sendable {
         case .enter:
             commitConversion(current.index)
         case .escape, .backspace:
-            conversion = nil
+            leaveConversion()
         case .text(let text):
             if current.showsWindow, let digit = Int(text), (1...Self.pageSize).contains(digit) {
                 let index = current.index / Self.pageSize * Self.pageSize + digit - 1
