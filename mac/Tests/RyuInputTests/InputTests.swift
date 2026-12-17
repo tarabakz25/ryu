@@ -311,6 +311,25 @@ func english() -> Composer {
     #expect(composer.page?.candidates == ["まで", "made", "マデ"])
 }
 
+@Test func spaceAfterEnglishCommits() {
+    var composer = english()
+    press(&composer, .text("react"), .space)
+    #expect(composer.takeCommitted() == "React" && !composer.isComposing)
+    // Still ぎt on screen: Space commits what Enter would.
+    press(&composer, .text("git"), .space)
+    #expect(composer.takeCommitted() == "git")
+    press(&composer, .text("kanjitorust"), .space)
+    #expect(composer.takeCommitted() == "かんじとrust")
+    // Ending in Japanese: Space converts.
+    press(&composer, .text("reactwo"), .space)
+    #expect(composer.takeCommitted() == "" && composer.conversion != nil)
+    composer.cancel()
+    // Live conversion off: Space converts the kana.
+    composer.live = false
+    press(&composer, .text("react"), .space)
+    #expect(composer.takeCommitted() == "" && composer.conversion != nil)
+}
+
 @Test func englishEditing() {
     var composer = english()
     press(&composer, .text("react"), .backspace)
@@ -360,11 +379,16 @@ func romaji(_ keys: String) -> RomajiBuffer {
     // The shown text first, pending keys included; what Enter commits next.
     #expect(composer.marked == "ぎt")
     #expect(Array(composer.suggestions.prefix(2)) == ["ぎt", "git"])
-    // The first row is not shown yet: Space takes it rather than skipping it.
+    // English at the end: Space commits it.
     press(&composer, .space)
-    #expect(composer.marked == "git" && composer.showsCandidates)
-    press(&composer, .enter)
     #expect(composer.takeCommitted() == "git")
+
+    // The first row is not shown yet: Space takes it rather than skipping it.
+    press(&composer, .text("kan"))
+    #expect(composer.marked == "蚊n")
+    #expect(Array(composer.suggestions.prefix(2)) == ["蚊n", "缶"])
+    press(&composer, .space)
+    #expect(composer.marked == "缶" && composer.showsCandidates)
 }
 
 @Test func listCanBeTurnedOff() {
