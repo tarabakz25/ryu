@@ -72,7 +72,10 @@ impl Vocab {
     }
 
     pub fn surface(&self, id: u32) -> &str {
-        let (start, end) = (self.offsets[id as usize] as usize, self.offsets[id as usize + 1] as usize);
+        let (start, end) = (
+            self.offsets[id as usize] as usize,
+            self.offsets[id as usize + 1] as usize,
+        );
         // Built from &str and checked on load.
         unsafe { std::str::from_utf8_unchecked(&self.strings[start..end]) }
     }
@@ -161,11 +164,19 @@ impl Vocab {
             && offsets.windows(2).all(|w| w[0] < w[1])
             && costs.iter().all(|c| c.is_finite())
             && std::str::from_utf8(&strings).is_ok()
-            && offsets.iter().all(|&o| strings.len() == o as usize || (strings[o as usize] & 0xC0) != 0x80);
+            && offsets
+                .iter()
+                .all(|&o| strings.len() == o as usize || (strings[o as usize] & 0xC0) != 0x80);
         if !valid {
             return Err(FormatError::Invalid("vocabulary contents"));
         }
-        Ok(Self { offsets, strings, costs, flags, trie })
+        Ok(Self {
+            offsets,
+            strings,
+            costs,
+            flags,
+            trie,
+        })
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), FormatError> {
@@ -188,11 +199,21 @@ mod tests {
     use super::*;
 
     pub fn sample() -> Vocab {
-        let words = [("洗濯", 8.0, 1), ("選択", 8.0, 1), ("を", 2.0, 0), ("洗濯機", 9.0, 0), ("node", 10.0, 1)];
+        let words = [
+            ("洗濯", 8.0, 1),
+            ("選択", 8.0, 1),
+            ("を", 2.0, 0),
+            ("洗濯機", 9.0, 0),
+            ("node", 10.0, 1),
+        ];
         Vocab::build(
             words
                 .iter()
-                .map(|&(s, c, f)| VocabEntry { surface: s.into(), cost: c, flags: f })
+                .map(|&(s, c, f)| VocabEntry {
+                    surface: s.into(),
+                    cost: c,
+                    flags: f,
+                })
                 .collect(),
         )
         .unwrap()
@@ -205,7 +226,9 @@ mod tests {
         assert_eq!(vocab.surface(id), "洗濯");
         assert!(vocab.is_homophone(id));
         assert_eq!(vocab.get("洗"), None);
-        let mut sorted: Vec<_> = (0..vocab.len() as u32).map(|i| vocab.surface(i).to_owned()).collect();
+        let mut sorted: Vec<_> = (0..vocab.len() as u32)
+            .map(|i| vocab.surface(i).to_owned())
+            .collect();
         let copy = sorted.clone();
         sorted.sort();
         assert_eq!(sorted, copy);
@@ -214,7 +237,10 @@ mod tests {
         vocab.write_section(&mut buffer);
         binio::seal(&mut buffer);
         let again = Vocab::read_section(&mut Reader::new(binio::unseal(&buffer).unwrap())).unwrap();
-        assert_eq!(again.entries().collect::<Vec<_>>(), vocab.entries().collect::<Vec<_>>());
+        assert_eq!(
+            again.entries().collect::<Vec<_>>(),
+            vocab.entries().collect::<Vec<_>>()
+        );
         assert_eq!(again.get("洗濯機"), vocab.get("洗濯機"));
 
         buffer[20] ^= 1;
@@ -224,8 +250,16 @@ mod tests {
     #[test]
     fn duplicates_merge() {
         let vocab = Vocab::build(vec![
-            VocabEntry { surface: "a".into(), cost: 5.0, flags: 0 },
-            VocabEntry { surface: "a".into(), cost: 3.0, flags: 1 },
+            VocabEntry {
+                surface: "a".into(),
+                cost: 5.0,
+                flags: 0,
+            },
+            VocabEntry {
+                surface: "a".into(),
+                cost: 3.0,
+                flags: 1,
+            },
         ])
         .unwrap();
         assert_eq!(vocab.len(), 1);

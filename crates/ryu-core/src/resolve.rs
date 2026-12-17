@@ -100,7 +100,11 @@ pub struct Scorer<'t> {
 fn leader(values: &[f32]) -> (usize, f32) {
     let mut order: Vec<usize> = (0..values.len()).collect();
     order.sort_by(|&a, &b| values[b].total_cmp(&values[a]).then(a.cmp(&b)));
-    let gap = if order.len() > 1 { values[order[0]] - values[order[1]] } else { f32::INFINITY };
+    let gap = if order.len() > 1 {
+        values[order[0]] - values[order[1]]
+    } else {
+        f32::INFINITY
+    };
     (order[0], gap)
 }
 
@@ -113,7 +117,11 @@ fn softmax(values: &[f32]) -> Vec<f32> {
 
 impl<'t> Scorer<'t> {
     pub fn new(table: &'t PairTable, params: Params) -> Self {
-        Self { table, tokenizer: Tokenizer::new(table.vocab()), params }
+        Self {
+            table,
+            tokenizer: Tokenizer::new(table.vocab()),
+            params,
+        }
     }
 
     pub fn table(&self) -> &'t PairTable {
@@ -137,9 +145,11 @@ impl<'t> Scorer<'t> {
     /// A whole dictionary word as one table id, if the vocabulary has it.
     pub fn word_id(&self, surface: &str) -> Option<u32> {
         let normalized = normalize(surface);
-        self.table.vocab().get(&normalized).or_else(|| match self.tokenizer.tokens(surface).as_slice() {
-            [single] => single.id,
-            _ => None,
+        self.table.vocab().get(&normalized).or_else(|| {
+            match self.tokenizer.tokens(surface).as_slice() {
+                [single] => single.id,
+                _ => None,
+            }
         })
     }
 
@@ -175,14 +185,24 @@ impl<'t> Scorer<'t> {
             } else {
                 position[index] = cells.len();
                 cells.push(Cell::Slot(index));
-                ids[index] = slot.alternatives.iter().map(|w| self.word_id(&w.surface)).collect();
+                ids[index] = slot
+                    .alternatives
+                    .iter()
+                    .map(|w| self.word_id(&w.surface))
+                    .collect();
                 result.push((0, Decision::Undecided));
             }
         }
         cells.extend(context.right.iter().map(|&id| Cell::Word(id)));
         let mut beliefs: Vec<Vec<f32>> = slots
             .iter()
-            .map(|slot| if slot.alternatives.len() < 2 { vec![1.0] } else { vec![0.0; slot.alternatives.len()] })
+            .map(|slot| {
+                if slot.alternatives.len() < 2 {
+                    vec![1.0]
+                } else {
+                    vec![0.0; slot.alternatives.len()]
+                }
+            })
             .collect();
 
         // Evidence for alternative `x` of the slot at `p` from one side.
@@ -195,7 +215,13 @@ impl<'t> Scorer<'t> {
             let mut total = 0.0;
             for q in range {
                 let distance = p.abs_diff(q);
-                let score = |y: u32| if left { self.pair(y, x, distance) } else { self.pair(x, y, distance) };
+                let score = |y: u32| {
+                    if left {
+                        self.pair(y, x, distance)
+                    } else {
+                        self.pair(x, y, distance)
+                    }
+                };
                 match cells[q] {
                     Cell::Word(Some(y)) => total += score(y),
                     Cell::Word(None) => {}
@@ -213,31 +239,35 @@ impl<'t> Scorer<'t> {
             total
         };
         // Utilities of every alternative; the flag says whether any evidence existed.
-        let utilities = |beliefs: &[Vec<f32>], slot: usize, left: bool, right: bool| -> (Vec<f32>, bool) {
-            let alternatives = &slots[slot].alternatives;
-            let best = alternatives.iter().map(|w| w.value).fold(f32::NEG_INFINITY, f32::max);
-            let mut present = false;
-            let values = alternatives
-                .iter()
-                .enumerate()
-                .map(|(index, word)| {
-                    let mut utility = -(best - word.value).max(0.0) / self.params.scale;
-                    if let Some(x) = ids[slot][index] {
-                        let mut found = 0.0;
-                        if left {
-                            found += evidence(beliefs, position[slot], x, true);
+        let utilities =
+            |beliefs: &[Vec<f32>], slot: usize, left: bool, right: bool| -> (Vec<f32>, bool) {
+                let alternatives = &slots[slot].alternatives;
+                let best = alternatives
+                    .iter()
+                    .map(|w| w.value)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let mut present = false;
+                let values = alternatives
+                    .iter()
+                    .enumerate()
+                    .map(|(index, word)| {
+                        let mut utility = -(best - word.value).max(0.0) / self.params.scale;
+                        if let Some(x) = ids[slot][index] {
+                            let mut found = 0.0;
+                            if left {
+                                found += evidence(beliefs, position[slot], x, true);
+                            }
+                            if right {
+                                found += evidence(beliefs, position[slot], x, false);
+                            }
+                            present |= found != 0.0;
+                            utility += self.params.lambda * found;
                         }
-                        if right {
-                            found += evidence(beliefs, position[slot], x, false);
-                        }
-                        present |= found != 0.0;
-                        utility += self.params.lambda * found;
-                    }
-                    utility
-                })
-                .collect();
-            (values, present)
-        };
+                        utility
+                    })
+                    .collect();
+                (values, present)
+            };
 
         for slot in 0..slots.len() {
             if result[slot].1 != Decision::Undecided {
@@ -257,7 +287,9 @@ impl<'t> Scorer<'t> {
             };
             beliefs[slot][result[slot].0] = 1.0;
         }
-        let unresolved: Vec<usize> = (0..slots.len()).filter(|&s| result[s].1 == Decision::Undecided).collect();
+        let unresolved: Vec<usize> = (0..slots.len())
+            .filter(|&s| result[s].1 == Decision::Undecided)
+            .collect();
         if unresolved.is_empty() {
             return result;
         }
@@ -267,15 +299,23 @@ impl<'t> Scorer<'t> {
         for _ in 0..self.params.rounds {
             let previous = beliefs.clone();
             for forward in [true, false] {
-                let order: Vec<usize> =
-                    if forward { unresolved.clone() } else { unresolved.iter().rev().copied().collect() };
+                let order: Vec<usize> = if forward {
+                    unresolved.clone()
+                } else {
+                    unresolved.iter().rev().copied().collect()
+                };
                 for slot in order {
                     beliefs[slot] = softmax(&utilities(&beliefs, slot, true, true).0);
                 }
             }
             let change = unresolved
                 .iter()
-                .flat_map(|&s| beliefs[s].iter().zip(&previous[s]).map(|(a, b)| (a - b).abs()))
+                .flat_map(|&s| {
+                    beliefs[s]
+                        .iter()
+                        .zip(&previous[s])
+                        .map(|(a, b)| (a - b).abs())
+                })
                 .fold(0.0f32, f32::max);
             if change < 0.01 {
                 break;
@@ -285,7 +325,11 @@ impl<'t> Scorer<'t> {
             let (values, _) = utilities(&beliefs, slot, true, true);
             let (best, gap) = leader(&values);
             // Without a clear winner the dictionary's own order stands.
-            let clear = if best == 0 { gap > self.params.margin } else { values[best] - values[0] > self.params.margin };
+            let clear = if best == 0 {
+                gap > self.params.margin
+            } else {
+                values[best] - values[0] > self.params.margin
+            };
             if clear {
                 result[slot] = (best, Decision::Mutual);
             }
@@ -307,8 +351,13 @@ impl<'t> Scorer<'t> {
         context: &Context,
         focus: Option<&[u32]>,
     ) -> Vec<f32> {
-        let focused = |id: u32, inside: bool| inside && focus.is_none_or(|f| f.binary_search(&id).is_ok());
-        let is_kana = |s: &str| !s.is_empty() && s.chars().all(|c| ('\u{3041}'..='\u{3096}').contains(&c) || c == 'ー');
+        let focused =
+            |id: u32, inside: bool| inside && focus.is_none_or(|f| f.binary_search(&id).is_ok());
+        let is_kana = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| ('\u{3041}'..='\u{3096}').contains(&c) || c == 'ー')
+        };
         let mut kana_readings: Vec<&str> = Vec::new();
         if self.params.kana_neutral {
             kana_readings = candidates
@@ -320,7 +369,10 @@ impl<'t> Scorer<'t> {
             kana_readings.sort_unstable();
             kana_readings.dedup();
         }
-        let best = candidates.iter().map(|c| c.value).fold(f32::NEG_INFINITY, f32::max);
+        let best = candidates
+            .iter()
+            .map(|c| c.value)
+            .fold(f32::NEG_INFINITY, f32::max);
         candidates
             .iter()
             .map(|candidate| {
@@ -346,19 +398,21 @@ impl<'t> Scorer<'t> {
                 let mut evidence = 0.0;
                 for r in begin..cells.len() {
                     let Some(b) = cells[r] else { continue };
-                    for q in r.saturating_sub(MAX_DISTANCE)..r {
+                    let start = r.saturating_sub(MAX_DISTANCE);
+                    for (q, &a) in cells[..r].iter().enumerate().skip(start) {
                         // Pairs entirely inside the context are the same for every candidate.
                         if q < begin && r >= end {
                             continue;
                         }
-                        if let Some(a) = cells[q]
+                        if let Some(a) = a
                             && (focused(a, q >= begin && q < end) || focused(b, r < end))
                         {
                             evidence += self.pair(a, b, r - q);
                         }
                     }
                 }
-                -(best - candidate.value).max(0.0) / self.params.scale + self.params.lambda * evidence
+                -(best - candidate.value).max(0.0) / self.params.scale
+                    + self.params.lambda * evidence
             })
             .collect()
     }
@@ -369,7 +423,12 @@ impl<'t> Scorer<'t> {
         self.rank_focused(candidates, context, None)
     }
 
-    fn rank_focused(&self, candidates: &[Candidate], context: &Context, focus: Option<&[u32]>) -> Vec<usize> {
+    fn rank_focused(
+        &self,
+        candidates: &[Candidate],
+        context: &Context,
+        focus: Option<&[u32]>,
+    ) -> Vec<usize> {
         if candidates.len() < 2 {
             return (0..candidates.len()).collect();
         }
@@ -400,11 +459,12 @@ impl<'t> Scorer<'t> {
         let mut pairs = Vec::new();
         for r in begin..cells.len() {
             let Some(b) = cells[r] else { continue };
-            for q in r.saturating_sub(MAX_DISTANCE)..r {
+            let start = r.saturating_sub(MAX_DISTANCE);
+            for (q, &a) in cells[..r].iter().enumerate().skip(start) {
                 if q < begin && r >= end {
                     continue;
                 }
-                if let Some(a) = cells[q]
+                if let Some(a) = a
                     && let Some(k) = bucket(r - q)
                 {
                     pairs.push((a, b, k));
@@ -416,9 +476,17 @@ impl<'t> Scorer<'t> {
 
     /// MoodConversion.rank for one span: resolve the slots, add the jointly
     /// chosen sentence to the pool if new, then order the pool.
-    pub fn convert(&self, pool: &[Candidate], slots: &[Slot], context: &Context) -> (Vec<String>, Vec<(usize, Decision)>) {
+    pub fn convert(
+        &self,
+        pool: &[Candidate],
+        slots: &[Slot],
+        context: &Context,
+    ) -> (Vec<String>, Vec<(usize, Decision)>) {
         let (pool, order, decisions) = self.convert_pool(pool, slots, context);
-        (order.into_iter().map(|i| pool[i].text.clone()).collect(), decisions)
+        (
+            order.into_iter().map(|i| pool[i].text.clone()).collect(),
+            decisions,
+        )
     }
 
     /// As `convert`, returning the pool (with the joint choice added) and its order.
@@ -432,14 +500,20 @@ impl<'t> Scorer<'t> {
         let mut decisions = Vec::new();
         if !slots.is_empty() {
             decisions = self.resolve(slots, context);
-            let words: Vec<Word> =
-                slots.iter().zip(&decisions).map(|(slot, &(index, _))| slot.alternatives[index].clone()).collect();
+            let words: Vec<Word> = slots
+                .iter()
+                .zip(&decisions)
+                .map(|(slot, &(index, _))| slot.alternatives[index].clone())
+                .collect();
             let text: String = words.iter().map(|w| w.surface.as_str()).collect();
             if !pool.iter().any(|c| c.text == text)
                 && let Some(best) = pool.first()
             {
-                let change: f32 =
-                    slots.iter().zip(&words).map(|(slot, word)| word.value - slot.alternatives[0].value).sum();
+                let change: f32 = slots
+                    .iter()
+                    .zip(&words)
+                    .map(|(slot, word)| word.value - slot.alternatives[0].value)
+                    .sum();
                 let value = best.value + change;
                 pool.push(Candidate { text, words, value });
             }
@@ -448,7 +522,11 @@ impl<'t> Scorer<'t> {
             let mut ids: Vec<u32> = slots
                 .iter()
                 .filter(|s| s.alternatives.len() > 1)
-                .flat_map(|s| s.alternatives.iter().filter_map(|w| self.word_id(&w.surface)))
+                .flat_map(|s| {
+                    s.alternatives
+                        .iter()
+                        .filter_map(|w| self.word_id(&w.surface))
+                })
                 .collect();
             ids.sort_unstable();
             ids.dedup();
@@ -467,9 +545,30 @@ mod tests {
 
     /// 洗濯機 … 洗濯 (strongly), 会社 … 選択 (strongly); 返還/変換 by 華氏.
     fn table() -> PairTable {
-        let words = ["を", "洗濯", "選択", "洗濯機", "会社", "する", "華氏", "変換", "返還", "に", "物"];
-        let vocab = Vocab::build(words.iter().map(|s| VocabEntry { surface: (*s).into(), cost: 5.0, flags: 0 }).collect())
-            .unwrap();
+        let words = [
+            "を",
+            "洗濯",
+            "選択",
+            "洗濯機",
+            "会社",
+            "する",
+            "華氏",
+            "変換",
+            "返還",
+            "に",
+            "物",
+        ];
+        let vocab = Vocab::build(
+            words
+                .iter()
+                .map(|s| VocabEntry {
+                    surface: (*s).into(),
+                    cost: 5.0,
+                    flags: 0,
+                })
+                .collect(),
+        )
+        .unwrap();
         let id = |s: &str| vocab.get(s).unwrap();
         let mut entries = vec![
             (id("洗濯機"), id("洗濯"), 1u8, 3.0f32),
@@ -491,17 +590,29 @@ mod tests {
     }
 
     fn word(surface: &str, value: f32) -> Word {
-        Word { surface: surface.into(), reading: String::new(), value }
+        Word {
+            surface: surface.into(),
+            reading: String::new(),
+            value,
+        }
     }
 
     fn slot(words: &[(&str, f32)]) -> Slot {
-        Slot { alternatives: words.iter().map(|&(s, v)| word(s, v)).collect() }
+        Slot {
+            alternatives: words.iter().map(|&(s, v)| word(s, v)).collect(),
+        }
     }
 
     #[test]
     fn left_context_decides() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 1.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 1.0,
+                ..Params::default()
+            },
+        );
         // 洗濯機 is two positions left of the slot (洗濯機 を [slot]).
         let context = scorer.context("洗濯機を", "");
         let slots = [slot(&[("選択", -10.0), ("洗濯", -11.0)])];
@@ -511,7 +622,13 @@ mod tests {
     #[test]
     fn right_context_decides() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 1.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 1.0,
+                ..Params::default()
+            },
+        );
         let context = scorer.context("", "物");
         let slots = [slot(&[("選択", -10.0), ("洗濯", -10.5)])];
         assert_eq!(scorer.resolve(&slots, &context), vec![(1, Decision::Right)]);
@@ -520,20 +637,40 @@ mod tests {
     #[test]
     fn no_evidence_keeps_dictionary_order() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 1.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 1.0,
+                ..Params::default()
+            },
+        );
         let context = scorer.context("今日は", "");
         let slots = [slot(&[("選択", -10.0), ("洗濯", -10.0)])];
-        assert_eq!(scorer.resolve(&slots, &context), vec![(0, Decision::Undecided)]);
+        assert_eq!(
+            scorer.resolve(&slots, &context),
+            vec![(0, Decision::Undecided)]
+        );
     }
 
     #[test]
     fn mutual_estimation_links_two_slots() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 1.0, decisive: 10.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 1.0,
+                decisive: 10.0,
+                ..Params::default()
+            },
+        );
         // [洗濯|選択] を [変換|返還]: dictionary prefers 選択 … 返還 only slightly,
         // but 洗濯 + 変換 support each other more than 選択 + 返還 when 華氏 is left.
         let context = scorer.context("華氏", "");
-        let slots = [slot(&[("選択", -10.0), ("洗濯", -10.2)]), slot(&[("を", -1.0)]), slot(&[("返還", -10.0), ("変換", -10.2)])];
+        let slots = [
+            slot(&[("選択", -10.0), ("洗濯", -10.2)]),
+            slot(&[("を", -1.0)]),
+            slot(&[("返還", -10.0), ("変換", -10.2)]),
+        ];
         let result = scorer.resolve(&slots, &context);
         assert_eq!(result[1], (0, Decision::Fixed));
         assert_eq!(result[0].0, 1, "{result:?}");
@@ -543,10 +680,23 @@ mod tests {
     #[test]
     fn convert_adds_joint_choice_and_ranks() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 1.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 1.0,
+                ..Params::default()
+            },
+        );
         let context = scorer.context("洗濯機を", "");
-        let pool = vec![Candidate { text: "選択する".into(), words: vec![word("選択", -10.0), word("する", -2.0)], value: -12.0 }];
-        let slots = [slot(&[("選択", -10.0), ("洗濯", -11.0)]), slot(&[("する", -2.0)])];
+        let pool = vec![Candidate {
+            text: "選択する".into(),
+            words: vec![word("選択", -10.0), word("する", -2.0)],
+            value: -12.0,
+        }];
+        let slots = [
+            slot(&[("選択", -10.0), ("洗濯", -11.0)]),
+            slot(&[("する", -2.0)]),
+        ];
         let (texts, decisions) = scorer.convert(&pool, &slots, &context);
         assert_eq!(decisions[0], (1, Decision::Left));
         assert_eq!(texts, ["洗濯する", "選択する"]);
@@ -555,10 +705,24 @@ mod tests {
     #[test]
     fn margin_protects_dictionary_first() {
         let table = table();
-        let scorer = Scorer::new(&table, Params { lambda: 0.0, ..Params::default() });
+        let scorer = Scorer::new(
+            &table,
+            Params {
+                lambda: 0.0,
+                ..Params::default()
+            },
+        );
         let pool = vec![
-            Candidate { text: "a".into(), words: vec![], value: -10.0 },
-            Candidate { text: "b".into(), words: vec![], value: -9.8 },
+            Candidate {
+                text: "a".into(),
+                words: vec![],
+                value: -10.0,
+            },
+            Candidate {
+                text: "b".into(),
+                words: vec![],
+                value: -9.8,
+            },
         ];
         // b is ahead by 0.04 < margin.
         assert_eq!(scorer.rank(&pool, &Context::default()), vec![0, 1]);

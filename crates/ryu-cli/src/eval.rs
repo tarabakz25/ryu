@@ -86,7 +86,11 @@ pub struct Case {
 }
 
 fn word(w: &DumpWord) -> Word {
-    Word { surface: w.surface.clone(), reading: w.reading.clone(), value: w.value }
+    Word {
+        surface: w.surface.clone(),
+        reading: w.reading.clone(),
+        value: w.value,
+    }
 }
 
 pub struct PreparedSpan {
@@ -109,8 +113,8 @@ pub fn load(paths: &[impl AsRef<Path>]) -> Result<Vec<Prepared>> {
             if line.trim().is_empty() {
                 continue;
             }
-            let case: Case =
-                serde_json::from_str(line).with_context(|| format!("{}:{}", path.display(), number + 1))?;
+            let case: Case = serde_json::from_str(line)
+                .with_context(|| format!("{}:{}", path.display(), number + 1))?;
             let spans = case
                 .spans
                 .iter()
@@ -124,17 +128,31 @@ pub fn load(paths: &[impl AsRef<Path>]) -> Result<Vec<Prepared>> {
                             value: c.value,
                         })
                         .collect(),
-                    slots: span.slots.iter().map(|s| Slot { alternatives: s.iter().map(word).collect() }).collect(),
+                    slots: span
+                        .slots
+                        .iter()
+                        .map(|s| Slot {
+                            alternatives: s.iter().map(word).collect(),
+                        })
+                        .collect(),
                 })
                 .collect();
             let positions = case.layout.as_ref().map_or_else(Vec::new, |layout| {
                 layout
                     .items
                     .iter()
-                    .map(|item| item.id.as_ref().and_then(|id| case.spans.iter().position(|s| &s.id == id)))
+                    .map(|item| {
+                        item.id
+                            .as_ref()
+                            .and_then(|id| case.spans.iter().position(|s| &s.id == id))
+                    })
                     .collect()
             });
-            out.push(Prepared { case, spans, positions });
+            out.push(Prepared {
+                case,
+                spans,
+                positions,
+            });
         }
     }
     Ok(out)
@@ -142,7 +160,9 @@ pub fn load(paths: &[impl AsRef<Path>]) -> Result<Vec<Prepared>> {
 
 /// Join span choices with the literal text of the layout.
 fn compose(prepared: &Prepared, choices: &[Option<String>]) -> Option<String> {
-    let Some(layout) = &prepared.case.layout else { return choices.first().cloned().flatten() };
+    let Some(layout) = &prepared.case.layout else {
+        return choices.first().cloned().flatten();
+    };
     let mut text = String::new();
     for (item, position) in layout.items.iter().zip(&prepared.positions) {
         match position {
@@ -156,18 +176,32 @@ fn compose(prepared: &Prepared, choices: &[Option<String>]) -> Option<String> {
 
 /// A recorded order's first entry per span, falling back to the dictionary's.
 fn recorded(prepared: &Prepared, field: impl Fn(&DumpSpan) -> &Vec<String>) -> Option<String> {
-    let choices: Vec<Option<String>> =
-        prepared.case.spans.iter().map(|s| field(s).first().or(s.ordinary.first()).cloned()).collect();
+    let choices: Vec<Option<String>> = prepared
+        .case
+        .spans
+        .iter()
+        .map(|s| field(s).first().or(s.ordinary.first()).cloned())
+        .collect();
     compose(prepared, &choices)
 }
 
-fn span_choice(scorer: &Scorer, prepared: &Prepared, span: usize, left: &str, right: &str) -> Option<String> {
+fn span_choice(
+    scorer: &Scorer,
+    prepared: &Prepared,
+    span: usize,
+    left: &str,
+    right: &str,
+) -> Option<String> {
     let data = &prepared.spans[span];
     if data.pool.is_empty() {
         return prepared.case.spans[span].ordinary.first().cloned();
     }
     let context = scorer.context(left, right);
-    scorer.convert(&data.pool, &data.slots, &context).0.into_iter().next()
+    scorer
+        .convert(&data.pool, &data.slots, &context)
+        .0
+        .into_iter()
+        .next()
 }
 
 /// The table method for a whole case: each span with its own context, then,
@@ -176,7 +210,15 @@ fn span_choice(scorer: &Scorer, prepared: &Prepared, span: usize, left: &str, ri
 pub fn table_choice(scorer: &Scorer, prepared: &Prepared) -> Option<String> {
     let case = &prepared.case;
     let mut choices: Vec<Option<String>> = (0..prepared.spans.len())
-        .map(|i| span_choice(scorer, prepared, i, &case.spans[i].left, &case.spans[i].right))
+        .map(|i| {
+            span_choice(
+                scorer,
+                prepared,
+                i,
+                &case.spans[i].left,
+                &case.spans[i].right,
+            )
+        })
         .collect();
     if let Some(layout) = &case.layout
         && prepared.positions.iter().flatten().count() > 1
@@ -191,7 +233,9 @@ pub fn table_choice(scorer: &Scorer, prepared: &Prepared) -> Option<String> {
         let forward: Vec<usize> = (0..count).collect();
         for sweep in [forward.clone(), forward.into_iter().rev().collect()] {
             for position in sweep {
-                let Some(span) = prepared.positions[position] else { continue };
+                let Some(span) = prepared.positions[position] else {
+                    continue;
+                };
                 let mut left = layout.left.clone();
                 for p in 0..position {
                     left.push_str(&text(&choices, p));
@@ -278,15 +322,29 @@ fn hit(answer: Option<&String>, expected: &[String]) -> bool {
 }
 
 pub fn score_table(scorer: &Scorer, cases: &[Prepared]) -> usize {
-    cases.iter().filter(|p| hit(table_choice(scorer, p).as_ref(), &p.case.expected)).count()
+    cases
+        .iter()
+        .filter(|p| hit(table_choice(scorer, p).as_ref(), &p.case.expected))
+        .count()
 }
 
 /// Where two answers part: the differing middle once the shared prefix and
 /// suffix are removed.
 fn middle<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
-    let prefix: usize = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let prefix: usize = a
+        .chars()
+        .zip(b.chars())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum();
     let (a, b) = (&a[prefix..], &b[prefix..]);
-    let suffix: usize = a.chars().rev().zip(b.chars().rev()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum();
+    let suffix: usize = a
+        .chars()
+        .rev()
+        .zip(b.chars().rev())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum();
     (&a[..a.len() - suffix], &b[..b.len() - suffix])
 }
 
@@ -298,9 +356,17 @@ pub fn error_kind(answer: Option<&str>, expected: &[String], reachable: bool) ->
     if !reachable {
         return "unreachable";
     }
-    let kana = |s: &str| !s.is_empty() && s.chars().all(|c| matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FC}'));
+    let kana = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FC}'))
+    };
     let (mine, theirs) = middle(answer, &expected[0]);
-    if kana(mine) || kana(theirs) { "kana" } else { "kanji" }
+    if kana(mine) || kana(theirs) {
+        "kana"
+    } else {
+        "kanji"
+    }
 }
 
 fn percent(part: usize, whole: usize) -> f64 {
@@ -314,11 +380,22 @@ pub fn summary(report: &serde_json::Value) -> String {
         "set", "cases", "dict", "simhash", "table", "reach"
     );
     for section in ["sets", "kinds"] {
-        let Some(map) = report[section].as_object() else { continue };
+        let Some(map) = report[section].as_object() else {
+            continue;
+        };
         for (name, tally) in map {
             let cases = tally["cases"].as_u64().unwrap_or(0) as usize;
-            let cell = |field: &str| format!("{:.1}%", percent(tally[field].as_u64().unwrap_or(0) as usize, cases));
-            let simhash = if tally["with_mood"].as_u64().unwrap_or(0) == 0 { "-".to_string() } else { cell("simhash") };
+            let cell = |field: &str| {
+                format!(
+                    "{:.1}%",
+                    percent(tally[field].as_u64().unwrap_or(0) as usize, cases)
+                )
+            };
+            let simhash = if tally["with_mood"].as_u64().unwrap_or(0) == 0 {
+                "-".to_string()
+            } else {
+                cell("simhash")
+            };
             out.push_str(&format!(
                 "{:<22}{:>7}{:>10}{:>10}{:>10}{:>10}\n",
                 name,
@@ -350,7 +427,12 @@ pub fn evaluate(
     let mut error_kinds: BTreeMap<String, BTreeMap<&str, usize>> = BTreeMap::new();
     for prepared in cases {
         let case = &prepared.case;
-        for slot in prepared.spans.iter().flat_map(|s| &s.slots).filter(|s| s.alternatives.len() > 1) {
+        for slot in prepared
+            .spans
+            .iter()
+            .flat_map(|s| &s.slots)
+            .filter(|s| s.alternatives.len() > 1)
+        {
             for alternative in &slot.alternatives {
                 alternatives += 1;
                 covered += scorer.word_id(&alternative.surface).is_some() as usize;
@@ -377,7 +459,12 @@ pub fn evaluate(
             hit(choice.as_ref(), &case.expected),
         ];
         for key in [case.set.clone(), format!("{}/{}", case.set, case.kind)] {
-            let tally = if key.contains('/') { by_kind.entry(key) } else { by_set.entry(key) }.or_default();
+            let tally = if key.contains('/') {
+                by_kind.entry(key)
+            } else {
+                by_set.entry(key)
+            }
+            .or_default();
             tally.cases += 1;
             tally.dictionary += outcome[0] as usize;
             tally.simhash += outcome[1] as usize;
@@ -389,7 +476,11 @@ pub fn evaluate(
         }
         if !outcome[4] {
             let kind = error_kind(choice.as_deref(), &case.expected, reachable);
-            *error_kinds.entry(case.set.clone()).or_default().entry(kind).or_default() += 1;
+            *error_kinds
+                .entry(case.set.clone())
+                .or_default()
+                .entry(kind)
+                .or_default() += 1;
             wrong.push(serde_json::json!({
                 "id": case.id, "set": case.set, "kind": case.kind, "error": kind,
                 "left": case.left, "reading": case.reading, "right": case.right,
@@ -426,7 +517,11 @@ pub fn evaluate(
         })
         .collect();
     times.sort_by(f64::total_cmp);
-    let percentile = |f: f64| times.get(((times.len() as f64 * f).ceil() as usize).saturating_sub(1)).copied();
+    let percentile = |f: f64| {
+        times
+            .get(((times.len() as f64 * f).ceil() as usize).saturating_sub(1))
+            .copied()
+    };
     Ok(serde_json::json!({
         "sets": by_set,
         "kinds": by_kind,
@@ -450,27 +545,37 @@ pub fn tune(scorer: &mut Scorer, cases: &[Prepared], sweeps: usize) -> usize {
     let decisives = [0.5, 1.0, 1.5, 2.0, 3.0];
     for sweep in 0..sweeps {
         let before = best;
-        let mut try_values = |scorer: &mut Scorer, set: &dyn Fn(&mut Params, f32), values: &[f32]| {
-            let original = scorer.params;
-            let mut chosen = original;
-            for &value in values {
-                set(&mut scorer.params, value);
-                let score = score_table(scorer, cases);
-                if score > best {
-                    best = score;
-                    chosen = scorer.params;
+        let mut try_values =
+            |scorer: &mut Scorer, set: &dyn Fn(&mut Params, f32), values: &[f32]| {
+                let original = scorer.params;
+                let mut chosen = original;
+                for &value in values {
+                    set(&mut scorer.params, value);
+                    let score = score_table(scorer, cases);
+                    if score > best {
+                        best = score;
+                        chosen = scorer.params;
+                    }
+                    scorer.params = original;
                 }
-                scorer.params = original;
-            }
-            scorer.params = chosen;
-        };
+                scorer.params = chosen;
+            };
         try_values(scorer, &|p, v| p.lambda = v, &lambdas);
         for k in 0..BUCKETS {
-            try_values(scorer, &move |p: &mut Params, v| p.multipliers[k] = v, &multipliers);
+            try_values(
+                scorer,
+                &move |p: &mut Params, v| p.multipliers[k] = v,
+                &multipliers,
+            );
         }
         try_values(scorer, &|p, v| p.margin = v, &margins);
         try_values(scorer, &|p, v| p.decisive = v, &decisives);
-        eprintln!("sweep {}: {best}/{} with {:?}", sweep + 1, cases.len(), scorer.params);
+        eprintln!(
+            "sweep {}: {best}/{} with {:?}",
+            sweep + 1,
+            cases.len(),
+            scorer.params
+        );
         if best == before {
             break;
         }

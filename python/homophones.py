@@ -14,7 +14,6 @@ Output: surface<TAB>reading<TAB>group, one line per (surface, group).
 """
 import argparse
 import collections
-import os
 import pathlib
 import re
 import unicodedata

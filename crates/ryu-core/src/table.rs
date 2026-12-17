@@ -46,7 +46,10 @@ impl PairTable {
     /// T[a, b, k]; zero when the pair was never kept.
     #[inline]
     pub fn get(&self, a: u32, b: u32, k: u8) -> f32 {
-        let (start, end) = (self.rows[a as usize] as usize, self.rows[a as usize + 1] as usize);
+        let (start, end) = (
+            self.rows[a as usize] as usize,
+            self.rows[a as usize + 1] as usize,
+        );
         let row = &self.keys[start..end];
         match row.binary_search(&key(b, k)) {
             Ok(index) => self.values[start + index] as f32 * self.scale,
@@ -56,7 +59,10 @@ impl PairTable {
 
     /// All buckets of one pair at once (one binary search).
     pub fn get_all(&self, a: u32, b: u32) -> [f32; BUCKETS] {
-        let (start, end) = (self.rows[a as usize] as usize, self.rows[a as usize + 1] as usize);
+        let (start, end) = (
+            self.rows[a as usize] as usize,
+            self.rows[a as usize + 1] as usize,
+        );
         let row = &self.keys[start..end];
         let mut out = [0.0; BUCKETS];
         let mut index = row.partition_point(|&k| k < key(b, 0));
@@ -69,8 +75,17 @@ impl PairTable {
 
     /// Entries of one left word: (b, k, weight).
     pub fn row(&self, a: u32) -> impl Iterator<Item = (u32, u8, f32)> + '_ {
-        let (start, end) = (self.rows[a as usize] as usize, self.rows[a as usize + 1] as usize);
-        (start..end).map(move |i| (self.keys[i] >> 3, (self.keys[i] & 7) as u8, self.values[i] as f32 * self.scale))
+        let (start, end) = (
+            self.rows[a as usize] as usize,
+            self.rows[a as usize + 1] as usize,
+        );
+        (start..end).map(move |i| {
+            (
+                self.keys[i] >> 3,
+                (self.keys[i] & 7) as u8,
+                self.values[i] as f32 * self.scale,
+            )
+        })
     }
 
     pub fn load(path: &std::path::Path) -> Result<Self, FormatError> {
@@ -92,8 +107,10 @@ impl PairTable {
         let rows = reader.u32s(vocab.len() + 1)?;
         let keys: Vec<u32> = reader
             .bytes(count.checked_mul(3).ok_or(FormatError::Invalid("count"))?)?
-            .chunks_exact(3)
-            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], 0]))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0]))
             .collect();
         let values = reader.bytes(count)?.iter().map(|&b| b as i8).collect();
         let n = vocab.len() as u32;
@@ -103,13 +120,23 @@ impl PairTable {
             && rows[vocab.len()] as usize == count
             && rows.windows(2).all(|w| {
                 w[0] <= w[1]
-                    && keys[w[0] as usize..w[1] as usize].windows(2).all(|p| p[0] < p[1])
-                    && keys[w[0] as usize..w[1] as usize].iter().all(|&k| k >> 3 < n && (k & 7) < BUCKETS as u32)
+                    && keys[w[0] as usize..w[1] as usize]
+                        .windows(2)
+                        .all(|p| p[0] < p[1])
+                    && keys[w[0] as usize..w[1] as usize]
+                        .iter()
+                        .all(|&k| k >> 3 < n && (k & 7) < BUCKETS as u32)
             });
         if !valid {
             return Err(FormatError::Invalid("table contents"));
         }
-        Ok(Self { vocab, rows, keys, values, scale })
+        Ok(Self {
+            vocab,
+            rows,
+            keys,
+            values,
+            scale,
+        })
     }
 }
 
@@ -150,8 +177,15 @@ impl TableWriter {
             return;
         }
         let entry = (a, key(b, k));
-        assert!(self.last.is_none_or(|last| last < entry), "table entries out of order");
-        assert!((a as usize) < self.vocab_len && (b as usize) < self.vocab_len && (k as usize) < BUCKETS);
+        assert!(
+            self.last.is_none_or(|last| last < entry),
+            "table entries out of order"
+        );
+        assert!(
+            (a as usize) < self.vocab_len
+                && (b as usize) < self.vocab_len
+                && (k as usize) < BUCKETS
+        );
         assert!(b < 1 << 21, "24-bit keys hold at most 2^21 words");
         self.last = Some(entry);
         while self.rows.len() <= a as usize {
@@ -173,7 +207,9 @@ impl TableWriter {
         while self.rows.len() <= self.vocab_len {
             self.rows.push(self.keys.len() as u32);
         }
-        let mut buffer = Vec::with_capacity(self.vocab_section.len() + self.keys.len() * 5 + self.rows.len() * 4 + 64);
+        let mut buffer = Vec::with_capacity(
+            self.vocab_section.len() + self.keys.len() * 5 + self.rows.len() * 4 + 64,
+        );
         buffer.extend_from_slice(MAGIC);
         binio::put_u32(&mut buffer, 1);
         binio::put_u32(&mut buffer, self.scale.to_bits());
@@ -199,7 +235,14 @@ mod tests {
     #[test]
     fn write_read_lookup() {
         let vocab = Vocab::build(
-            ["a", "b", "c"].iter().map(|s| VocabEntry { surface: (*s).into(), cost: 1.0, flags: 0 }).collect(),
+            ["a", "b", "c"]
+                .iter()
+                .map(|s| VocabEntry {
+                    surface: (*s).into(),
+                    cost: 1.0,
+                    flags: 0,
+                })
+                .collect(),
         )
         .unwrap();
         let mut writer = TableWriter::new(&vocab, DEFAULT_SCALE);
@@ -228,7 +271,14 @@ mod tests {
     #[should_panic(expected = "out of order")]
     fn rejects_unsorted_entries() {
         let vocab = Vocab::build(
-            ["a", "b"].iter().map(|s| VocabEntry { surface: (*s).into(), cost: 1.0, flags: 0 }).collect(),
+            ["a", "b"]
+                .iter()
+                .map(|s| VocabEntry {
+                    surface: (*s).into(),
+                    cost: 1.0,
+                    flags: 0,
+                })
+                .collect(),
         )
         .unwrap();
         let mut writer = TableWriter::new(&vocab, DEFAULT_SCALE);

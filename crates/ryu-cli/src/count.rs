@@ -6,10 +6,10 @@
 //! so concatenating partitions gives the (a, b, k) order the table needs.
 
 use anyhow::{Context as _, Result, bail};
+use rustc_hash::FxHashMap;
 use ryu_core::bucket::{BUCKETS, MAX_DISTANCE, bucket};
 use ryu_core::tokenizer::{Scratch, Token};
 use ryu_core::{Tokenizer, Vocab};
-use rustc_hash::FxHashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -26,7 +26,11 @@ pub fn pack(a: u32, b: u32, k: u8) -> u64 {
 
 #[inline]
 pub fn unpack(key: u64) -> (u32, u32, u8) {
-    ((key >> 24) as u32, ((key >> 3) & 0x1F_FFFF) as u32, (key & 7) as u8)
+    (
+        (key >> 24) as u32,
+        ((key >> 3) & 0x1F_FFFF) as u32,
+        (key & 7) as u8,
+    )
 }
 
 pub fn partition_of(a: u32, vocab_len: usize, partitions: usize) -> usize {
@@ -138,7 +142,13 @@ impl Marginals {
         out.write_all(&(self.unigram.len() as u64).to_le_bytes())?;
         out.write_all(&self.tokens.to_le_bytes())?;
         out.write_all(&self.unknown.to_le_bytes())?;
-        for value in self.total.iter().chain(&self.left).chain(&self.right).chain(&self.unigram) {
+        for value in self
+            .total
+            .iter()
+            .chain(&self.left)
+            .chain(&self.right)
+            .chain(&self.unigram)
+        {
             out.write_all(&value.to_le_bytes())?;
         }
         out.flush()?;
@@ -165,7 +175,14 @@ impl Marginals {
         let left = take(n * BUCKETS);
         let right = take(n * BUCKETS);
         let unigram = take(n);
-        Ok(Self { left, right, total, unigram, tokens: word(1), unknown: word(2) })
+        Ok(Self {
+            left,
+            right,
+            total,
+            unigram,
+            tokens: word(1),
+            unknown: word(2),
+        })
     }
 }
 
@@ -198,14 +215,16 @@ struct Worker<'v> {
 
 impl Worker<'_> {
     fn line(&mut self, line: &str) {
-        self.tokenizer.tokens_normalized(line, &mut self.scratch, &mut self.tokens);
+        self.tokenizer
+            .tokens_normalized(line, &mut self.scratch, &mut self.tokens);
         self.ids.clear();
         for token in &self.tokens {
             self.marginals.tokens += 1;
             match token.id {
                 Some(id) => {
                     self.marginals.unigram[id as usize] += 1;
-                    self.ids.push(if self.usable[id as usize] { id } else { NONE });
+                    self.ids
+                        .push(if self.usable[id as usize] { id } else { NONE });
                 }
                 None => {
                     self.marginals.unknown += 1;
@@ -249,12 +268,17 @@ impl Worker<'_> {
         while start < pairs.len() {
             let part = partition_of(unpack(pairs[start].0).0, self.vocab_len, partitions);
             let mut end = start;
-            while end < pairs.len() && partition_of(unpack(pairs[end].0).0, self.vocab_len, partitions) == part {
+            while end < pairs.len()
+                && partition_of(unpack(pairs[end].0).0, self.vocab_len, partitions) == part
+            {
                 end += 1;
             }
             let directory = self.options.output.join("runs").join(format!("p{part:03}"));
             fs::create_dir_all(&directory)?;
-            write_pairs(&directory.join(format!("w{:02}-{:05}.zst", self.id, self.runs)), &pairs[start..end])?;
+            write_pairs(
+                &directory.join(format!("w{:02}-{:05}.zst", self.id, self.runs)),
+                &pairs[start..end],
+            )?;
             start = end;
         }
         self.runs += 1;
@@ -265,7 +289,10 @@ impl Worker<'_> {
 
 pub fn count(vocab: &Vocab, inputs: &[PathBuf], options: &CountOptions) -> Result<()> {
     if options.output.join("runs").exists() {
-        bail!("{} already has runs; remove it first", options.output.display());
+        bail!(
+            "{} already has runs; remove it first",
+            options.output.display()
+        );
     }
     fs::create_dir_all(&options.output)?;
     let n = vocab.len();
@@ -341,7 +368,9 @@ pub fn count(vocab: &Vocab, inputs: &[PathBuf], options: &CountOptions) -> Resul
                 if line.is_empty() {
                     continue;
                 }
-                let read = bytes_read.fetch_add(line.len() as u64 + 1, Ordering::Relaxed) + line.len() as u64 + 1;
+                let read = bytes_read.fetch_add(line.len() as u64 + 1, Ordering::Relaxed)
+                    + line.len() as u64
+                    + 1;
                 batch_bytes += line.len();
                 batch.push(line);
                 if batch_bytes >= 1 << 21 {
@@ -350,7 +379,12 @@ pub fn count(vocab: &Vocab, inputs: &[PathBuf], options: &CountOptions) -> Resul
                 }
                 if last_report.elapsed().as_secs() >= 30 {
                     let seconds = started.elapsed().as_secs_f64();
-                    eprintln!("{:.2} GB in {:.0}s ({:.1} MB/s)", read as f64 / 1e9, seconds, read as f64 / 1e6 / seconds);
+                    eprintln!(
+                        "{:.2} GB in {:.0}s ({:.1} MB/s)",
+                        read as f64 / 1e9,
+                        seconds,
+                        read as f64 / 1e6 / seconds
+                    );
                     last_report = Instant::now();
                 }
                 if options.max_bytes.is_some_and(|max| read >= max) {
@@ -381,7 +415,10 @@ pub fn count(vocab: &Vocab, inputs: &[PathBuf], options: &CountOptions) -> Resul
         "partitions": options.partitions, "context_top": options.context_top, "skip_function": options.skip_function,
         "inputs": inputs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     });
-    fs::write(options.output.join("count.json"), serde_json::to_string_pretty(&meta)?)?;
+    fs::write(
+        options.output.join("count.json"),
+        serde_json::to_string_pretty(&meta)?,
+    )?;
     Ok(())
 }
 
@@ -390,17 +427,22 @@ pub fn merge(directory: &Path, min_count: u32, parallel: usize, keep_runs: bool)
     let runs = directory.join("runs");
     let merged = directory.join("merged");
     fs::create_dir_all(&merged)?;
-    let mut parts: Vec<PathBuf> = fs::read_dir(&runs)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
+    let mut parts: Vec<PathBuf> = fs::read_dir(&runs)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<Result<_, _>>()?;
     parts.sort();
     let kept = AtomicU64::new(0);
     let seen = AtomicU64::new(0);
-    let pool = rayon::ThreadPoolBuilder::new().num_threads(parallel).build()?;
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(parallel)
+        .build()?;
     pool.install(|| {
         use rayon::prelude::*;
         parts.par_iter().try_for_each(|part| -> Result<()> {
             let mut map: FxHashMap<u64, u32> = FxHashMap::default();
-            let mut files: Vec<PathBuf> =
-                fs::read_dir(part)?.map(|e| e.map(|e| e.path())).collect::<Result<_, _>>()?;
+            let mut files: Vec<PathBuf> = fs::read_dir(part)?
+                .map(|e| e.map(|e| e.path()))
+                .collect::<Result<_, _>>()?;
             files.sort();
             for file in &files {
                 read_pairs(file, |key, count| {
@@ -409,7 +451,8 @@ pub fn merge(directory: &Path, min_count: u32, parallel: usize, keep_runs: bool)
                 })?;
             }
             seen.fetch_add(map.len() as u64, Ordering::Relaxed);
-            let mut pairs: Vec<(u64, u32)> = map.into_iter().filter(|&(_, c)| c >= min_count).collect();
+            let mut pairs: Vec<(u64, u32)> =
+                map.into_iter().filter(|&(_, c)| c >= min_count).collect();
             pairs.sort_unstable_by_key(|&(key, _)| key);
             kept.fetch_add(pairs.len() as u64, Ordering::Relaxed);
             let name = part.file_name().unwrap().to_string_lossy().to_string();
