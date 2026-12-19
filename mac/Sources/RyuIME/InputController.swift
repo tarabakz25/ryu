@@ -24,6 +24,7 @@ final class RyuInputController: IMKInputController {
     override func activateServer(_ sender: Any!) {
         super.activateServer(sender)
         composer.mode = .japanese
+        composer.cancel()
         applyPreferences()
         recent = ""
     }
@@ -43,20 +44,24 @@ final class RyuInputController: IMKInputController {
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
-        guard let key = Key(event) else {
+        let prefixes = Preferences.prefixes
+        guard let key = Key(event, prefixes: prefixes) else {
             // A shortcut (⌘C, ⌥…) acts on committed text: commit first, then let it through.
             if composer.isComposing || composer.conversion != nil { finish(client) }
             return false
         }
         if composer.lexicon == nil { composer.lexicon = Engine.shared.lexicon }
         applyPreferences()
+        composer.prefixes = prefixes
         if composer.passesCommands, !composer.isComposing, composer.conversion == nil, composer.passthrough == nil,
            case .text(let text) = key, let mark = text.first, Passthrough.marks.contains(mark) {
             composer.preceding = preceding(client)
         }
+        // The key after a prefix (c in tmux's Ctrl+B → c) is a command, not text on the line.
+        let followsPrefix = composer.awaitsSecondKey
         let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
         render(client)
-        if !handled { passed(key) }
+        if !handled, !followsPrefix { passed(key) }
         return handled
     }
 

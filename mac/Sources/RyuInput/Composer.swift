@@ -7,7 +7,7 @@ public enum Key: Equatable, Sendable {
     case left, right, up, down
     /// F6…F10.
     case function(Int)
-    /// Control + a character (j, k, l, ;, :).
+    /// Control + a character: the input method's own (j, k, l, ;, :) or the app's.
     case control(Character)
     /// 英数 / かな keys on JIS keyboards.
     case eisu, kana
@@ -138,6 +138,12 @@ public struct Composer: Sendable {
     public var preceding = Preceding.other
     /// The command being passed to the app, if any.
     public private(set) var passthrough: Passthrough?
+    /// Ctrl keys that start a two-key shortcut (tmux's Ctrl+B → c, Emacs's
+    /// C-x b): the key after one goes to the app as typed. The host maps
+    /// these to `.control` even where Ctrl+M or Ctrl+H would mean Enter or ⌫.
+    public var prefixes: Set<Character> = ["x", "b"]
+    /// A prefix went to the app; the next key follows it there.
+    public private(set) var awaitsSecondKey = false
     public private(set) var buffer = RomajiBuffer()
     /// Best conversion of what is typed, kept current while composing.
     public private(set) var preview: String?
@@ -216,6 +222,7 @@ public struct Composer: Sendable {
         suggestions = []
         kanaOnly = false
         passthrough = nil
+        awaitsSecondKey = false
     }
 
     /// The best conversion of the keys typed so far and the keys at the end
@@ -317,6 +324,14 @@ public struct Composer: Sendable {
             if key == .kana { mode = .japanese; return true }
             return key == .eisu
         }
+        if awaitsSecondKey {
+            // A prefix committed everything, so nothing is composed here.
+            awaitsSecondKey = false
+            switch key {
+            case .eisu, .kana, .control: break  // Handled as usual (a Ctrl key may be a prefix again).
+            default: return false  // c after Ctrl+B, b after Ctrl+X, and Esc, which only cancels the wait here.
+            }
+        }
         switch key {
         case .eisu:
             withoutActuallyEscaping(convert) { commitAll(convert: $0) }
@@ -326,12 +341,13 @@ public struct Composer: Sendable {
         case .kana:
             passthrough = nil
             return true
-        case .control where Transform(key) == nil:
+        case .control(let c) where Transform(key) == nil || prefixes.contains(c):
             // Ctrl+X, Ctrl+C, Ctrl+R…: the app's shortcuts. Commit first, as for ⌘.
             if conversion != nil || isComposing {
                 withoutActuallyEscaping(convert) { commitAll(convert: $0) }
             }
             passthrough = nil
+            awaitsSecondKey = prefixes.contains(c)
             return false
         default:
             break

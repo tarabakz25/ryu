@@ -665,7 +665,8 @@ func type(_ composer: inout Composer, _ keys: String) -> [Bool] {
 
 @Test func controlKeysCommitThenPass() {
     var composer = classic()
-    #expect(press(&composer, .text("kanji"), .control("x")) == [true, false])
+    // Ctrl+T, not Ctrl+X: a prefix would send the next key to the app (below).
+    #expect(press(&composer, .text("kanji"), .control("t")) == [true, false])
     #expect(composer.takeCommitted() == "かんじ")
     #expect(!composer.isComposing)
     #expect(press(&composer, .text("kanji"), .space, .space, .control("c")) == [true, true, true, false])
@@ -689,4 +690,82 @@ func type(_ composer: inout Composer, _ keys: String) -> [Bool] {
     composer.preceding = .lineStart
     #expect(type(&composer, "/clear").allSatisfy { !$0 })
     #expect(composer.preview == nil && composer.suggestions.isEmpty)
+}
+
+// MARK: two-key shortcuts (tmux's Ctrl+B → c)
+
+@Test func keyAfterPrefixGoesToApp() {
+    var composer = classic()
+    // Idle: Ctrl+B, then c as typed.
+    #expect(press(&composer, .control("b"), .text("c")) == [false, false])
+    #expect(composer.marked == "" && !composer.awaitsSecondKey)
+    // Only one key: the next one composes.
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // While composing: commit, then both go to the app.
+    #expect(press(&composer, .text("kanji"), .control("x"), .text("b")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+    #expect(!composer.isComposing)
+    // Any key follows, Space and Enter included.
+    #expect(press(&composer, .control("b"), .space) == [false, false])
+    #expect(press(&composer, .control("b"), .text("%")) == [false, false])
+}
+
+@Test func otherControlKeysAreNotPrefixes() {
+    var composer = classic()
+    #expect(press(&composer, .control("a"), .text("a")) == [false, true])
+    #expect(composer.marked == "あ")
+    press(&composer, .control("e"))
+    #expect(composer.takeCommitted() == "あ")
+    #expect(press(&composer, .text("a"), .enter) == [true, true])
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func escapeCancelsWaitingForSecondKey() {
+    var composer = classic()
+    #expect(press(&composer, .control("x"), .escape) == [false, false])
+    #expect(!composer.awaitsSecondKey)
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // かな and 英数 act as usual and cancel it too.
+    #expect(press(&composer, .control("x"), .kana) == [false, true])
+    #expect(!composer.awaitsSecondKey)
+}
+
+@Test func controlAfterPrefix() {
+    var composer = classic()
+    // Ctrl+X → Ctrl+K and Ctrl+B → Ctrl+B both reach the app.
+    #expect(press(&composer, .control("x"), .control("k")) == [false, false])
+    #expect(!composer.awaitsSecondKey)
+    #expect(press(&composer, .control("b"), .control("b")) == [false, false])
+    #expect(composer.awaitsSecondKey)
+    #expect(press(&composer, .text("n")) == [false])
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func prefixesAreConfigurable() {
+    var composer = classic()
+    composer.prefixes = ["m", "k"]
+    // Ctrl+B is no longer one.
+    #expect(press(&composer, .control("b"), .text("a")) == [false, true])
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // Ctrl+M (the host maps it to .control when listed) commits and goes to the app.
+    #expect(press(&composer, .text("kanji"), .control("m"), .text("x")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+    // Listing Ctrl+K gives it to the app instead of converting to katakana.
+    #expect(press(&composer, .text("kanji"), .control("k"), .text("c")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+}
+
+@Test func keyAfterPrefixStartsNoCommand() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    #expect(press(&composer, .control("b"), .text("/")) == [false, false])
+    #expect(composer.passthrough == nil)
+    // A prefix ends a command being passed.
+    type(&composer, "/pl")
+    #expect(press(&composer, .control("x"), .text("a")) == [false, false])
+    #expect(composer.passthrough == nil)
 }

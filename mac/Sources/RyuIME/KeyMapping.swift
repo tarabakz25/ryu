@@ -3,7 +3,8 @@ import RyuInput
 
 extension Key {
     /// nil: not ours (Command/Option shortcuts and keys the composer never uses).
-    init?(_ event: NSEvent) {
+    /// Ctrl keys in `prefixes` stay `.control`, so Ctrl+M as one is not Enter.
+    init?(_ event: NSEvent, prefixes: Set<Character> = []) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.option) { return nil }
         switch event.keyCode {
@@ -26,6 +27,7 @@ extension Key {
         default:
             if flags.contains(.control) {
                 guard let c = event.charactersIgnoringModifiers?.lowercased().first else { return nil }
+                if prefixes.contains(c) { self = .control(c); return }
                 switch c {
                 case "h": self = .backspace
                 case "m": self = .enter
