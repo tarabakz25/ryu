@@ -77,6 +77,7 @@ struct GeneralView: View {
     @AppStorage(Preferences.marksKey) private var marks = SymbolStyle.Width.full
     @AppStorage(Preferences.liveKey) private var live = true
     @AppStorage(Preferences.suggestKey) private var suggest = true
+    @AppStorage(Preferences.commandsKey) private var commands = true
 
     private static let example = "ko-hi-,ocha.nani!?"
 
@@ -99,6 +100,12 @@ struct GeneralView: View {
             Section("変換") {
                 Toggle("ライブ変換", isOn: $live)
                 Toggle("入力中も候補を表示", isOn: $suggest).disabled(!live)
+            }
+            Section {
+                Toggle("AI ツールのコマンドを英数のまま入力（/ @ ! ?）", isOn: $commands)
+            } footer: {
+                Text("行頭や空白の後の /plan・@ファイル、行頭の !コマンド・? を変換せずにアプリへ渡します。文中の / は「・」のままです。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

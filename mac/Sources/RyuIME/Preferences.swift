@@ -12,6 +12,8 @@ enum Preferences {
     static let contributeKey = "contributeLearning"
     static let punctuationKey = "punctuation"
     static let marksKey = "marks"
+    /// Pass /plan, @file, !ls and ? to AI tools as typed.
+    static let commandsKey = "passThroughCommands"
 
     private static func bool(_ key: String, _ fallback: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
@@ -35,6 +37,11 @@ enum Preferences {
     static var contribute: Bool {
         get { bool(contributeKey, false) }
         set { UserDefaults.standard.set(newValue, forKey: contributeKey) }
+    }
+
+    static var commands: Bool {
+        get { bool(commandsKey, true) }
+        set { UserDefaults.standard.set(newValue, forKey: commandsKey) }
     }
 
     static var symbolStyle: SymbolStyle {

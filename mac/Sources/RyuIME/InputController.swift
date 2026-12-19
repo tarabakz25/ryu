@@ -50,15 +50,54 @@ final class RyuInputController: IMKInputController {
         }
         if composer.lexicon == nil { composer.lexicon = Engine.shared.lexicon }
         applyPreferences()
+        if composer.passesCommands, !composer.isComposing, composer.conversion == nil, composer.passthrough == nil,
+           case .text(let text) = key, let mark = text.first, Passthrough.marks.contains(mark) {
+            composer.preceding = preceding(client)
+        }
         let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
         render(client)
+        if !handled { passed(key) }
         return handled
+    }
+
+    /// Where the cursor is, for commands typed into AI tools: the character
+    /// before it in the client, or, where the client does not tell (most
+    /// terminals), what this input method last typed or passed.
+    private func preceding(_ client: IMKTextInput) -> Preceding {
+        let selection = client.selectedRange()
+        var before: Character? = recent.last
+        if selection.location != NSNotFound {
+            if selection.location == 0 {
+                before = nil
+            } else if let text = client.attributedSubstring(
+                from: NSRange(location: selection.location - 1, length: 1))?.string, let last = text.last {
+                before = last
+            }
+        }
+        guard let before, !before.isNewline else { return .lineStart }
+        return before.isWhitespace ? .space : .other
+    }
+
+    /// Keeps `recent` in step with keys the app got as typed, so a terminal's
+    /// line start is known after Enter.
+    private func passed(_ key: Key) {
+        switch key {
+        case .text(let text): recent += text
+        case .space: recent += " "
+        case .enter: recent += "\n"
+        case .backspace: if !recent.isEmpty { recent.removeLast() }
+        // These clear the line in a terminal prompt (and Claude Code's).
+        case .escape, .control("c"), .control("u"): recent = ""
+        default: return
+        }
+        recent = String(recent.suffix(Self.contextLength))
     }
 
     /// The preferences window may have changed them since the last key.
     private func applyPreferences() {
         composer.live = Preferences.live
         composer.suggests = Preferences.suggest
+        composer.passesCommands = Preferences.commands
         let style = Preferences.symbolStyle
         if composer.style != style { composer.style = style }
     }
