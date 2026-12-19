@@ -14,9 +14,10 @@ func kana(_ keys: String) -> String {
     #expect(kana("matcha") == "まっちゃ")
     #expect(kana("shinbun") == "しんぶん")
     #expect(kana("kanji") == "かんじ")
-    #expect(kana("konnichiha") == "こんにちは")
     #expect(kana("konnnichiha") == "こんにちは")
-    #expect(kana("onna") == "おんな")
+    #expect(kana("hannou") == "はんおう")
+    #expect(kana("hannnou") == "はんのう")
+    #expect(kana("onnna") == "おんな")
     #expect(kana("hon'ya") == "ほんや")
     #expect(kana("xtu") == "っ")
     #expect(kana("ltsu") == "っ")
@@ -53,7 +54,7 @@ func kana(_ keys: String) -> String {
     #expect(retyped("kank", then: "a") == "かな")
     #expect(retyped("kakk", then: "a") == "かか")
     #expect(retyped("tch", then: "a") == "っか")  // same as typing tca
-    #expect(retyped("konnk", then: "i") == "こんに")
+    #expect(retyped("konnk", then: "i") == "こんい")
     // Deleting resolved kana does not reopen anything.
     #expect(retyped("nka", then: "a") == "んあ")
     #expect(retyped("kka", then: "a") == "っあ")
@@ -409,18 +410,18 @@ func readings(_ keys: String) -> [String] {
     return buffer.readings
 }
 
-@Test func nnBeforeVowelReadsBothWays() {
-    #expect(readings("hannei") == ["はんねい", "はんえい"])
-    #expect(readings("honnya") == ["ほんにゃ", "ほんや"])
-    #expect(readings("konnichiha") == ["こんにちは", "こんいちは"])
-    // Unambiguous: nnn, n before a consonant, n'.
+@Test func nnIsNAtOnce() {
+    var buffer = RomajiBuffer()
+    buffer.type("hann")
+    #expect(buffer.display == "はん" && buffer.pending.isEmpty)
+    buffer.type("ou")
+    #expect(buffer.display == "はんおう")
+    #expect(readings("hannei") == ["はんえい"])
     #expect(readings("konnnichiha") == ["こんにちは"])
-    #expect(readings("kanji") == ["かんじ"])
     #expect(readings("hon'ya") == ["ほんや"])
-    #expect(readings("anna").count == 2 && readings("annaianna").count == 4)
 }
 
-@Test func nnTakesTheReadingThatConverts() {
+@Test func nnConvertsAsN() {
     var composer = Composer()
     press(&composer, .text("hannei"))
     #expect(composer.marked == "反映")
