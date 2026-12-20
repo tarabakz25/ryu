@@ -77,6 +77,8 @@ struct GeneralView: View {
     @AppStorage(Preferences.marksKey) private var marks = SymbolStyle.Width.full
     @AppStorage(Preferences.liveKey) private var live = true
     @AppStorage(Preferences.suggestKey) private var suggest = true
+    @AppStorage(Preferences.commandsKey) private var commands = true
+    @AppStorage(Preferences.prefixesKey) private var prefixes = Preferences.defaultPrefixes
 
     private static let example = "ko-hi-,ocha.nani!?"
 
@@ -99,6 +101,19 @@ struct GeneralView: View {
             Section("変換") {
                 Toggle("ライブ変換", isOn: $live)
                 Toggle("入力中も候補を表示", isOn: $suggest).disabled(!live)
+            }
+            Section {
+                Toggle("AI ツールのコマンドを英数のまま入力（/ @ ! ?）", isOn: $commands)
+            } footer: {
+                Text("行頭や空白の後の /plan・@ファイル、行頭の !コマンド・? を変換せずにアプリへ渡します。文中の / は「・」のままです。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                TextField("前置きキー（Ctrl+）", text: $prefixes, prompt: Text(Preferences.defaultPrefixes))
+                    .font(.body.monospaced())
+            } footer: {
+                Text("ここに並べた Ctrl のキー（空白で区切る）をアプリに渡した後、次の1キーを変換せずにアプリへ渡します。tmux の Ctrl+B → c、Emacs の C-x b など。Esc で取り消します。m を入れると、Ctrl+M は入力中も Enter ではなく前置きキーになります。")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

@@ -564,3 +564,209 @@ func kana(_ keys: String, style: SymbolStyle) -> String {
     press(&composer, .text("react."), .enter)
     #expect(composer.takeCommitted() == "React．")
 }
+
+// MARK: commands for AI tools
+
+/// One key per character, as the keyboard sends them.
+@discardableResult
+func type(_ composer: inout Composer, _ keys: String) -> [Bool] {
+    keys.map { composer.handle($0 == " " ? .space : .text(String($0)), convert: fakeConvert) }
+}
+
+@Test func slashCommandPassesThroughAtLineStart() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    #expect(type(&composer, "/plan").allSatisfy { !$0 })
+    #expect(composer.marked == "" && composer.takeCommitted() == "")
+    #expect(composer.passthrough?.kind == .command)
+    // Space ends the command; what follows is Japanese again.
+    #expect(press(&composer, .space) == [false])
+    #expect(composer.passthrough == nil)
+    composer.preceding = .space
+    press(&composer, .text("kanji"), .space, .enter)
+    #expect(composer.takeCommitted() == "漢字")
+    // Commands with - and :.
+    composer.preceding = .lineStart
+    #expect(type(&composer, "/code-review").allSatisfy { !$0 })
+    #expect(type(&composer, "/plugin:skill").allSatisfy { !$0 })
+}
+
+@Test func slashInsideTextIsStillNakaguro() {
+    var composer = classic()
+    composer.preceding = .other
+    press(&composer, .text("/"), .enter)
+    #expect(composer.takeCommitted() == "・")
+    composer.preceding = .lineStart
+    composer.passesCommands = false
+    press(&composer, .text("/"), .enter)
+    #expect(composer.takeCommitted() == "・")
+    // Once composing, / is part of the text whatever precedes it.
+    composer.passesCommands = true
+    press(&composer, .text("a"), .text("/"), .enter)
+    #expect(composer.takeCommitted() == "あ・")
+}
+
+@Test func mentionAfterSpace() {
+    var composer = classic()
+    composer.preceding = .space
+    #expect(type(&composer, "@src/main.swift").allSatisfy { !$0 })
+    #expect(composer.marked == "")
+    press(&composer, .space)
+    composer.preceding = .space
+    press(&composer, .text("!"), .enter)
+    #expect(composer.takeCommitted() == "！")
+    composer.preceding = .space
+    press(&composer, .text("?"), .enter)
+    #expect(composer.takeCommitted() == "？")
+    // A character a path does not have ends the mention and composes.
+    composer.preceding = .lineStart
+    type(&composer, "@README")
+    #expect(press(&composer, .text("、")) == [true])
+    #expect(composer.passthrough == nil && composer.isComposing)
+}
+
+@Test func shellLineUntilEnter() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    #expect(type(&composer, "!git status -s").allSatisfy { !$0 })
+    #expect(press(&composer, .left, .tab) == [false, false])
+    #expect(composer.passthrough?.kind == .shell)
+    #expect(press(&composer, .enter) == [false])
+    #expect(composer.passthrough == nil)
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // かな ends it too.
+    composer.preceding = .lineStart
+    type(&composer, "!ls")
+    press(&composer, .kana, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func questionMarkAlone() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    #expect(press(&composer, .text("?")) == [false])
+    #expect(composer.passthrough == nil)
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func backspaceInsidePassthrough() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    type(&composer, "/pl")
+    #expect(press(&composer, .backspace, .backspace) == [false, false])
+    #expect(composer.passthrough?.count == 1)
+    #expect(press(&composer, .backspace) == [false])
+    #expect(composer.passthrough == nil)
+    composer.preceding = .other
+    press(&composer, .text("p"), .text("a"), .enter)
+    #expect(composer.takeCommitted() == "ぱ")
+}
+
+@Test func controlKeysCommitThenPass() {
+    var composer = classic()
+    // Ctrl+T, not Ctrl+X: a prefix would send the next key to the app (below).
+    #expect(press(&composer, .text("kanji"), .control("t")) == [true, false])
+    #expect(composer.takeCommitted() == "かんじ")
+    #expect(!composer.isComposing)
+    #expect(press(&composer, .text("kanji"), .space, .space, .control("c")) == [true, true, true, false])
+    #expect(composer.takeCommitted() == "感じ")
+    // Idle: passed as before.
+    #expect(press(&composer, .control("r")) == [false])
+    // The input method's own Ctrl keys still convert.
+    #expect(press(&composer, .text("kanji"), .control("k")) == [true, true])
+    #expect(composer.marked == "カンジ")
+    // Ctrl ends a command being passed.
+    composer.preceding = .lineStart
+    press(&composer, .enter)
+    _ = composer.takeCommitted()
+    type(&composer, "!ls")
+    #expect(press(&composer, .control("c")) == [false])
+    #expect(composer.passthrough == nil)
+}
+
+@Test func liveTypingStillPassesCommands() {
+    var composer = Composer()
+    composer.preceding = .lineStart
+    #expect(type(&composer, "/clear").allSatisfy { !$0 })
+    #expect(composer.preview == nil && composer.suggestions.isEmpty)
+}
+
+// MARK: two-key shortcuts (tmux's Ctrl+B → c)
+
+@Test func keyAfterPrefixGoesToApp() {
+    var composer = classic()
+    // Idle: Ctrl+B, then c as typed.
+    #expect(press(&composer, .control("b"), .text("c")) == [false, false])
+    #expect(composer.marked == "" && !composer.awaitsSecondKey)
+    // Only one key: the next one composes.
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // While composing: commit, then both go to the app.
+    #expect(press(&composer, .text("kanji"), .control("x"), .text("b")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+    #expect(!composer.isComposing)
+    // Any key follows, Space and Enter included.
+    #expect(press(&composer, .control("b"), .space) == [false, false])
+    #expect(press(&composer, .control("b"), .text("%")) == [false, false])
+}
+
+@Test func otherControlKeysAreNotPrefixes() {
+    var composer = classic()
+    #expect(press(&composer, .control("a"), .text("a")) == [false, true])
+    #expect(composer.marked == "あ")
+    press(&composer, .control("e"))
+    #expect(composer.takeCommitted() == "あ")
+    #expect(press(&composer, .text("a"), .enter) == [true, true])
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func escapeCancelsWaitingForSecondKey() {
+    var composer = classic()
+    #expect(press(&composer, .control("x"), .escape) == [false, false])
+    #expect(!composer.awaitsSecondKey)
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // かな and 英数 act as usual and cancel it too.
+    #expect(press(&composer, .control("x"), .kana) == [false, true])
+    #expect(!composer.awaitsSecondKey)
+}
+
+@Test func controlAfterPrefix() {
+    var composer = classic()
+    // Ctrl+X → Ctrl+K and Ctrl+B → Ctrl+B both reach the app.
+    #expect(press(&composer, .control("x"), .control("k")) == [false, false])
+    #expect(!composer.awaitsSecondKey)
+    #expect(press(&composer, .control("b"), .control("b")) == [false, false])
+    #expect(composer.awaitsSecondKey)
+    #expect(press(&composer, .text("n")) == [false])
+    press(&composer, .text("a"), .enter)
+    #expect(composer.takeCommitted() == "あ")
+}
+
+@Test func prefixesAreConfigurable() {
+    var composer = classic()
+    composer.prefixes = ["m", "k"]
+    // Ctrl+B is no longer one.
+    #expect(press(&composer, .control("b"), .text("a")) == [false, true])
+    press(&composer, .enter)
+    #expect(composer.takeCommitted() == "あ")
+    // Ctrl+M (the host maps it to .control when listed) commits and goes to the app.
+    #expect(press(&composer, .text("kanji"), .control("m"), .text("x")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+    // Listing Ctrl+K gives it to the app instead of converting to katakana.
+    #expect(press(&composer, .text("kanji"), .control("k"), .text("c")) == [true, false, false])
+    #expect(composer.takeCommitted() == "かんじ")
+}
+
+@Test func keyAfterPrefixStartsNoCommand() {
+    var composer = classic()
+    composer.preceding = .lineStart
+    #expect(press(&composer, .control("b"), .text("/")) == [false, false])
+    #expect(composer.passthrough == nil)
+    // A prefix ends a command being passed.
+    type(&composer, "/pl")
+    #expect(press(&composer, .control("x"), .text("a")) == [false, false])
+    #expect(composer.passthrough == nil)
+}

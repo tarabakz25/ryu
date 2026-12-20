@@ -7,13 +7,55 @@ public enum Key: Equatable, Sendable {
     case left, right, up, down
     /// F6…F10.
     case function(Int)
-    /// Control + a character (j, k, l, ;, :).
+    /// Control + a character: the input method's own (j, k, l, ;, :) or the app's.
     case control(Character)
     /// 英数 / かな keys on JIS keyboards.
     case eisu, kana
 }
 
 public enum Mode: Sendable { case japanese, direct }
+
+/// What is just before the cursor when a key arrives: commands for AI tools
+/// (/plan, @file, !ls, ?) start only at the start of a line or after a space.
+public enum Preceding: Sendable { case lineStart, space, other }
+
+/// Keys going straight to the app as typed, not composed.
+public struct Passthrough: Equatable, Sendable {
+    public enum Kind: Sendable {
+        /// /plan, /code-review: letters, digits and - _ : . / ~ until anything else.
+        case command
+        /// @src/main.swift: as a command, and #.
+        case mention
+        /// !git status: everything up to Enter.
+        case shell
+    }
+
+    public var kind: Kind
+    /// Characters passed, so ⌫ knows when the mark itself is deleted.
+    public var count: Int
+
+    /// The marks that start one, and where.
+    static func start(_ mark: Character, after preceding: Preceding) -> Kind?? {
+        switch (mark, preceding) {
+        case ("/", .lineStart), ("/", .space): .command
+        case ("@", .lineStart), ("@", .space): .mention
+        case ("!", .lineStart): .shell
+        // ? at the start of a line: just the mark (Claude Code's help).
+        case ("?", .lineStart): .some(nil)
+        default: nil
+        }
+    }
+
+    public static let marks: Set<Character> = ["/", "@", "!", "?"]
+
+    func continues(_ character: Character) -> Bool {
+        switch kind {
+        case .shell: true
+        case .command: character.isASCII && (character.isLetter || character.isNumber || "-_:./~".contains(character))
+        case .mention: character.isASCII && (character.isLetter || character.isNumber || "-_:./~#".contains(character))
+        }
+    }
+}
 
 /// Width and script conversions of the composition (F6–F10).
 public enum Transform: Sendable {
@@ -90,6 +132,18 @@ public struct Composer: Sendable {
     public var style = SymbolStyle.standard {
         didSet { buffer.style = style }
     }
+    /// Pass commands for AI tools (/ @ ! ?) to the app as typed.
+    public var passesCommands = true
+    /// Set by the host before a mark that may start a command.
+    public var preceding = Preceding.other
+    /// The command being passed to the app, if any.
+    public private(set) var passthrough: Passthrough?
+    /// Ctrl keys that start a two-key shortcut (tmux's Ctrl+B → c, Emacs's
+    /// C-x b): the key after one goes to the app as typed. The host maps
+    /// these to `.control` even where Ctrl+M or Ctrl+H would mean Enter or ⌫.
+    public var prefixes: Set<Character> = ["x", "b"]
+    /// A prefix went to the app; the next key follows it there.
+    public private(set) var awaitsSecondKey = false
     public private(set) var buffer = RomajiBuffer()
     /// Best conversion of what is typed, kept current while composing.
     public private(set) var preview: String?
@@ -167,6 +221,8 @@ public struct Composer: Sendable {
         previewTail = ""
         suggestions = []
         kanaOnly = false
+        passthrough = nil
+        awaitsSecondKey = false
     }
 
     /// The best conversion of the keys typed so far and the keys at the end
@@ -268,19 +324,74 @@ public struct Composer: Sendable {
             if key == .kana { mode = .japanese; return true }
             return key == .eisu
         }
+        if awaitsSecondKey {
+            // A prefix committed everything, so nothing is composed here.
+            awaitsSecondKey = false
+            switch key {
+            case .eisu, .kana, .control: break  // Handled as usual (a Ctrl key may be a prefix again).
+            default: return false  // c after Ctrl+B, b after Ctrl+X, and Esc, which only cancels the wait here.
+            }
+        }
         switch key {
         case .eisu:
             withoutActuallyEscaping(convert) { commitAll(convert: $0) }
+            passthrough = nil
             mode = .direct
             return true
         case .kana:
+            passthrough = nil
             return true
+        case .control(let c) where Transform(key) == nil || prefixes.contains(c):
+            // Ctrl+X, Ctrl+C, Ctrl+R…: the app's shortcuts. Commit first, as for ⌘.
+            if conversion != nil || isComposing {
+                withoutActuallyEscaping(convert) { commitAll(convert: $0) }
+            }
+            passthrough = nil
+            awaitsSecondKey = prefixes.contains(c)
+            return false
         default:
             break
         }
+        if conversion == nil, !isComposing, let passed = passThrough(key) { return passed }
         if conversion != nil { return converting(key, convert: convert) }
         if isComposing { return composing(key, convert: convert) }
         if case .text = key { return composing(key, convert: convert) }
+        return false
+    }
+
+    /// Commands for AI tools: false passes the key to the app as typed, nil
+    /// composes it as usual. Called only while nothing is composed.
+    private mutating func passThrough(_ key: Key) -> Bool? {
+        if var current = passthrough {
+            switch key {
+            case .backspace:
+                current.count -= 1
+                passthrough = current.count > 0 ? current : nil
+                return false
+            case .text(let text) where text.allSatisfy(current.continues):
+                current.count += text.count
+                passthrough = current
+                return false
+            case .space where current.kind == .shell:
+                current.count += 1
+                passthrough = current
+                return false
+            case .tab, .left, .right, .up, .down, .function:
+                // Moving within a shell command keeps it; any other command ends.
+                if current.kind == .shell { return false }
+                passthrough = nil
+            default:
+                // The key ends the command and is handled as usual (Space, Enter, かな…).
+                passthrough = nil
+            }
+        }
+        guard passesCommands, case .text(let text) = key, let mark = text.first,
+              let start = Passthrough.start(mark, after: preceding) else { return nil }
+        let rest = text.dropFirst()
+        guard let kind = start else { return rest.isEmpty ? false : nil }
+        let started = Passthrough(kind: kind, count: text.count)
+        guard rest.allSatisfy(started.continues) else { return nil }
+        passthrough = started
         return false
     }
 

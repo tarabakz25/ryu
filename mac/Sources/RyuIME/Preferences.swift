@@ -12,6 +12,11 @@ enum Preferences {
     static let contributeKey = "contributeLearning"
     static let punctuationKey = "punctuation"
     static let marksKey = "marks"
+    /// Pass /plan, @file, !ls and ? to AI tools as typed.
+    static let commandsKey = "passThroughCommands"
+    /// Ctrl keys after which the next key goes to the app (tmux's Ctrl+B → c).
+    static let prefixesKey = "prefixKeys"
+    static let defaultPrefixes = "x b"
 
     private static func bool(_ key: String, _ fallback: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
@@ -35,6 +40,20 @@ enum Preferences {
     static var contribute: Bool {
         get { bool(contributeKey, false) }
         set { UserDefaults.standard.set(newValue, forKey: contributeKey) }
+    }
+
+    static var commands: Bool {
+        get { bool(commandsKey, true) }
+        set { UserDefaults.standard.set(newValue, forKey: commandsKey) }
+    }
+
+    /// The letters of `prefixesKey`, as "x b" or "x, b, m".
+    static var prefixes: Set<Character> {
+        parsePrefixes(UserDefaults.standard.string(forKey: prefixesKey) ?? defaultPrefixes)
+    }
+
+    static func parsePrefixes(_ text: String) -> Set<Character> {
+        Set(text.lowercased().filter { $0.isASCII && !$0.isWhitespace && $0 != "," })
     }
 
     static var symbolStyle: SymbolStyle {
