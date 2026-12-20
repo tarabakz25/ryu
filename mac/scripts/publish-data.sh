@@ -36,7 +36,7 @@ NOTES="Ryu.app を作るためのデータ（git の外にあるもの）。リ�
 - mozc.tar.gz: Mozc OSS 辞書 dictionary_oss（ライセンスは中の README.txt）
 - table.ryu, params.json: 候補の並べ替えの表（出典とライセンスは mac/packaging/table-NOTICE.txt）
 - english-frequency.tsv: 英語の頻度表（CC BY-SA 4.0、mac/packaging/english-frequency-LICENSE.txt）"
-gh release create "$TAG" --title "$TAG（Ryu.app のデータ）" --notes "$NOTES" --prerelease --latest=false \
+gh release create "$TAG" --title "${TAG}（Ryu.app のデータ）" --notes "$NOTES" --prerelease --latest=false \
   "$STAGE/mozc.tar.gz" "$STAGE/table.ryu" "$STAGE/params.json" "$STAGE/english-frequency.tsv"
 cp "$STAGE/data.sha256" "$MAC/packaging/data.sha256"
 echo "$TAG" > "$MAC/packaging/data-release"
