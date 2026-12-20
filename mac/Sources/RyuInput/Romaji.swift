@@ -54,8 +54,8 @@ public struct SymbolStyle: Equatable, Hashable, Sendable, Codable {
 
 /// Romaji keystrokes to hiragana, longest match over a table.
 ///
-/// `nn` waits for the next key: before a vowel or y it is ん + the n-row
-/// (konnichiha → こんにちは), otherwise ん (kannji → かんじ, konnnichiha also works).
+/// `nn` is ん at once, as in most IMEs (hannou → はんおう, konnnichiha →
+/// こんにちは); a single n before a consonant is ん too (kanji → かんじ).
 /// A doubled consonant becomes っ (kka → っか).
 public struct RomajiBuffer: Equatable, Sendable {
     /// Resolved units: the kana and the keys that produced it. `lookahead`
@@ -77,30 +77,9 @@ public struct RomajiBuffer: Equatable, Sendable {
 
     public var kana: String { units.map(\.kana).joined() }
 
-    /// Readings the resolved keys may mean, `kana` first.
-    ///
-    /// nn before a vowel or y reads as ん + the n-row here (konnichiha →
-    /// こんにちは), but most IMEs read nn as ん (hannei → はんえい). Each such
-    /// place gives both readings, and the converter keeps the one its
-    /// dictionary finds likelier. At most three places vary.
-    public var readings: [String] {
-        var options = units.map { [$0.kana] }
-        var varying = 0
-        for index in units.indices.dropLast() where varying < Self.maxVarying {
-            let next = Self.lower(units[index + 1].keys)
-            guard units[index].kana == "ん", Self.lower(units[index].keys) == "n", next.first == "n",
-                  let vowel = Self.table[String(next.dropFirst())] else { continue }
-            options[index + 1].append(vowel)
-            varying += 1
-        }
-        var readings = [""]
-        for choices in options {
-            readings = readings.flatMap { reading in choices.map { reading + $0 } }
-        }
-        return readings
-    }
+    /// Readings the converter is given. One: nn always reads ん.
+    public var readings: [String] { [kana] }
 
-    static let maxVarying = 3
     public var keys: String { units.map(\.keys).joined() + pending }
     public var display: String { kana + pending }
     public var isEmpty: Bool { units.isEmpty && pending.isEmpty }
@@ -119,7 +98,7 @@ public struct RomajiBuffer: Equatable, Sendable {
         resolve()
         switch Self.lower(pending) {
         case "": return
-        case "n", "nn": emit("ん", count: pending.count)
+        case "n": emit("ん", count: 1)
         // 100. at the end: a sentence ends (100。).
         case ".", ",": emit(style.symbol(pending.first!)!, count: 1)
         default: emit(pending, count: pending.count)
@@ -176,7 +155,6 @@ public struct RomajiBuffer: Equatable, Sendable {
     private mutating func resolve() {
         while !pending.isEmpty {
             let pending = Self.lower(self.pending)
-            if pending == "nn" { return }
             if waitsAfterDigit {
                 let chars = Array(pending)
                 guard chars.count >= 2 else { return }
@@ -191,10 +169,7 @@ public struct RomajiBuffer: Equatable, Sendable {
             if Self.prefixes.contains(pending) { return }
             let chars = Array(pending)
             if chars.count >= 2 {
-                if chars[0] == "n", chars[1] == "n" {
-                    // nn + vowel/y: ん, then n + vowel; nn + other: ん, other.
-                    emit("ん", count: "aiueoy".contains(chars[2]) ? 1 : 2, lookahead: true)
-                } else if chars[0] == "n" {
+                if chars[0] == "n" {
                     emit("ん", count: 1, lookahead: true)
                 } else if (chars[0] == chars[1] && chars[0].isLetter && chars[0].isASCII && !"aiueo".contains(chars[0]))
                             || (chars[0] == "t" && chars[1] == "c") {
@@ -217,7 +192,7 @@ public struct RomajiBuffer: Equatable, Sendable {
     static let table: [String: String] = {
         var table: [String: String] = [
             "a": "あ", "i": "い", "u": "う", "e": "え", "o": "お",
-            "n'": "ん", "xn": "ん",
+            "nn": "ん", "n'": "ん", "xn": "ん",
             "shi": "し", "chi": "ち", "tsu": "つ", "fu": "ふ", "ji": "じ",
             "sha": "しゃ", "shu": "しゅ", "she": "しぇ", "sho": "しょ",
             "cha": "ちゃ", "chu": "ちゅ", "che": "ちぇ", "cho": "ちょ",

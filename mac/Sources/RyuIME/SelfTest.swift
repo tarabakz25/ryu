@@ -47,7 +47,7 @@ func selfTest() -> Bool {
         ("typescript", "", "", "TypeScript"),
         ("made", "", "", "まで"),
         ("hannei", "", "", "反映"),
-        ("konnichiha", "", "", "こんにちは"),
+        ("konnnichiha", "", "", "こんにちは"),
     ]
     for check in checks {
         let result = type(check.keys, left: check.left, right: check.right)
