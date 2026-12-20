@@ -342,7 +342,7 @@ checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "ryu"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "ryu-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "crawdad",
  "memmap2",
