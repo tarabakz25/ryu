@@ -40,6 +40,9 @@ final class PreferencesWindow: NSObject, NSWindowDelegate {
         return window
     }
 
+    /// The updater does not restart the process while this is open.
+    var isVisible: Bool { window?.isVisible ?? false }
+
     func windowWillClose(_ notification: Notification) {
         Engine.shared.saveUserDictionaryNow()
     }
@@ -79,6 +82,8 @@ struct GeneralView: View {
     @AppStorage(Preferences.suggestKey) private var suggest = true
     @AppStorage(Preferences.commandsKey) private var commands = true
     @AppStorage(Preferences.prefixesKey) private var prefixes = Preferences.defaultPrefixes
+    @AppStorage(Preferences.autoUpdateKey) private var autoUpdate = true
+    @ObservedObject private var update = Updater.shared.status
 
     private static let example = "ko-hi-,ocha.nani!?"
 
@@ -113,6 +118,23 @@ struct GeneralView: View {
                     .font(.body.monospaced())
             } footer: {
                 Text("ここに並べた Ctrl のキー（空白で区切る）をアプリに渡した後、次の1キーを変換せずにアプリへ渡します。tmux の Ctrl+B → c、Emacs の C-x b など。Esc で取り消します。m を入れると、Ctrl+M は入力中も Enter ではなく前置きキーになります。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("自動でアップデート", isOn: $autoUpdate)
+                LabeledContent("この版") { Text(verbatim: Updater.shared.current?.description ?? "不明") }
+                HStack {
+                    Button("今すぐ確認") { Updater.shared.checkNow() }.disabled(update.checking)
+                    if update.checking {
+                        ProgressView().controlSize(.small)
+                    } else if let message = update.message {
+                        Text(message).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("アップデート")
+            } footer: {
+                Text("GitHub の新しいリリースを数時間おきに確かめ、署名が合えば入れ替えます。切り替わるのは、しばらく入力していない時です。学習とユーザー辞書はそのまま残ります。")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

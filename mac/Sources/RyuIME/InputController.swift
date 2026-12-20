@@ -61,6 +61,7 @@ final class RyuInputController: IMKInputController {
         let followsPrefix = composer.awaitsSecondKey
         let handled = composer.handle(key) { reading in self.convert(reading, client: client) }
         render(client)
+        Updater.shared.noteKey(composing: composer.isComposing || composer.conversion != nil)
         if !handled, !followsPrefix { passed(key) }
         return handled
     }
@@ -158,6 +159,8 @@ final class RyuInputController: IMKInputController {
         item("学習する", #selector(toggleLearning(_:)), on: Preferences.learning)
         item("学習をリセット", #selector(resetLearning(_:)))
         item("学習データの提供に協力する", #selector(toggleContribute(_:)), on: Preferences.contribute)
+        menu.addItem(.separator())
+        item("アップデートを確認", #selector(checkForUpdates(_:)))
         return menu
     }
 
@@ -180,6 +183,11 @@ final class RyuInputController: IMKInputController {
         }
         if composer.isComposing || composer.conversion != nil, let client = client() { finish(client) }
         PreferencesWindow.shared.show(.dictionary, register: selected.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        PreferencesWindow.shared.show(.general)
+        Updater.shared.checkNow()
     }
 
     @objc func toggleLearning(_ sender: Any?) {

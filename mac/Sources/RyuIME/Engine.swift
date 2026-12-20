@@ -117,6 +117,20 @@ final class Engine: @unchecked Sendable {
         saveUserDictionaryNow()
     }
 
+    /// Write anything pending and wait for it (the process is about to exit).
+    func flush() {
+        lock.withLock {
+            pendingSave?.cancel()
+            pendingSave = nil
+            pendingDictionarySave?.cancel()
+            pendingDictionarySave = nil
+        }
+        saving.sync {
+            write()
+            writeUserDictionary()
+        }
+    }
+
     /// Forget everything learned, on disk too.
     func resetLearning() {
         guard let user = converter?.user else { return }

@@ -19,6 +19,12 @@
     <key>TISInputSourceID</key><string>dev.ryu.inputmethod.Ryu</string>
     <key>TISIntendedLanguage</key><string>ja</string>
     <key>LSUIElement</key><true/>
+    <!-- Updates (Sources/RyuIME/Updater.swift): releases are read from this
+         repository, and an archive is installed only if signed with the
+         private key of this Ed25519 public key (base64; mac/.build/release/ryu-sign keygen).
+         Empty: the updater stays off. -->
+    <key>RyuUpdateRepository</key><string>tarabakz25/ryu</string>
+    <key>RyuUpdatePublicKey</key><string></string>
     <key>tsInputMethodTypeKey</key><string>InputMethod</string>
     <key>tsInputMethodLanguages</key><array><string>ja</string></array>
     <key>tsInputMethodCharacterRepertoireKey</key><array><string>Jpan</string><string>Latn</string></array>

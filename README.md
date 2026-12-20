@@ -126,6 +126,20 @@ mac/scripts/restart.sh       # 入れ直した後、動いている古いもの�
 
 システム設定 → キーボード → テキスト入力 → 編集 → ＋ → 日本語 → Ryu で追加します。設計・操作・Rust との一致の確かめ方は [docs/mac-ime.md](docs/mac-ime.md) にあります。
 
+### 入れ方（リリースから）
+
+ビルドせずに使う場合は、最新のリリースの `Ryu.zip` を入れます。一度入れれば、その後は新しいリリースが出るたびに自分で入れ替わります（[docs/mac-ime.md](docs/mac-ime.md) の「アップデート」）。
+
+```sh
+curl -fL -o /tmp/Ryu.zip https://github.com/tarabakz25/ryu/releases/latest/download/Ryu.zip
+mkdir -p ~/Library/Input\ Methods
+rm -rf ~/Library/Input\ Methods/Ryu.app        # 古い版を入れていた場合。学習とユーザー辞書は ~/Library/Application Support/Ryu にあり消えない
+ditto -x -k /tmp/Ryu.zip ~/Library/Input\ Methods/
+mac/scripts/restart.sh                          # 入れ直した場合（リポジトリが無ければ pkill -f 'Input Methods/Ryu.app'）
+```
+
+その後、上と同じくシステム設定で Ryu を追加します（初めての時。出てこなければログアウトしてログインし直す）。
+
 ## テスト
 
 ```sh
