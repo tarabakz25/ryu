@@ -15,9 +15,11 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 |---|---|
 | `Sources/RyuKit` | 変換エンジン。辞書・ラティス・候補プール・表・分割器・並べ替え |
 | `Sources/RyuInput` | ローマ字→かな、入力の状態機械（`Composer`）。IMK に依存しないのでテストできる |
-| `Sources/RyuIME` | InputMethodKit のアプリ本体（`RyuInputController`、候補窓、エンジンの読み込み） |
+| `Sources/RyuIME` | InputMethodKit のアプリ本体（`RyuInputController`、候補窓、エンジンの読み込み、`Updater`） |
+| `Sources/RyuUpdate` | アップデートで使う版の比較・リリースの選び方・Ed25519 の署名。通信も AppKit も使わないのでテストできる |
 | `Sources/ryu-mac` | 検証用 CLI：build-dict / convert / record / rank / bench |
-| `packaging/`, `scripts/` | Info.plist、build-app / install / restart |
+| `Sources/ryu-sign` | リリースの署名：keygen / sign / verify（下の「アップデート」） |
+| `packaging/`, `scripts/` | Info.plist、build-app / install / restart / publish-data |
 
 ### ファイル形式
 
@@ -170,7 +172,7 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 
 | タブ | 中身 |
 |---|---|
-| 一般 | 句読点（`、。`／`，．`／`、．`／`，。`／`, .` 半角）、`!?`（全角／半角）、ライブ変換、入力中も候補を表示。例（`ko-hi-,ocha.nani!?`）で結果が見える |
+| 一般 | 句読点（`、。`／`，．`／`、．`／`，。`／`, .` 半角）、`!?`（全角／半角）、ライブ変換、入力中も候補を表示。例（`ko-hi-,ocha.nani!?`）で結果が見える。自動でアップデート、この版、今すぐ確認 |
 | ユーザー辞書 | 上の入力欄（読み・単語・品詞・コメント）で登録・更新し、下の表は表示と選択（選ぶと入力欄に入る）、検索、削除、インポート／エクスポート |
 | 学習 | 学習する、学習データの提供に協力する、学習をリセット（確認あり） |
 
@@ -207,6 +209,55 @@ ryu の変換器を Swift で作り直し、macOS の入力ソースとして動
 - 編集から1秒後、ウィンドウを閉じた時、入力ソースを切り替えた時に、別スレッドでアトミックに書きます。
 - 読めない行があるファイルは、学習ファイルと同じく上書きしません（編集はメモリ内だけ）。
 - 確認用：`ryu-mac convert --dict D --user-dict FILE <読み>`
+
+## アップデート
+
+`~/Library/Input Methods` に入れた Ryu は、GitHub の新しいリリースを見つけると自分で入れ替わります（`Sources/RyuIME/Updater.swift`）。
+
+**流れ**
+1. main に入るたびに、release のワークフローが版を上げてタグとリリース（下書き）を作る。
+2. 同じワークフローの mac のジョブが、データ用のリリースから辞書・表を取り、Apple シリコンと Intel の両方で動く Ryu.app を作る。`--self-test` が通れば `Ryu.zip` に固め、秘密鍵で署名した `Ryu.zip.sig` と一緒に添付して、リリースを公開する。
+3. 入れてある Ryu は、起動の1分後とその後6時間おきに、リリースの一覧（`api.github.com/repos/tarabakz25/ryu/releases`）を読む。今より新しく、2つのファイルがそろった版があれば、ダウンロードして入れ替える。
+4. 動いているプロセスは古いファイルを開いたまま動き続ける。30秒キーを打たず、入力中でも環境設定を開いてもいない時に、学習とユーザー辞書を書いてから終わる。入力システムが次のキーで新しい方を起動する。
+
+**入れ替える前に確かめること**（どれかが合わなければ入れ替えず、今の版のまま）
+- `Ryu.zip` の Ed25519 署名が、**今入っている版の** Info.plist の `RyuUpdatePublicKey` で検証できる
+- 中身の bundle id が同じで、版（`CFBundleShortVersionString`）と build 番号（`CFBundleVersion`）が今より大きい（古い版への差し戻しは受け付けない）
+- `codesign --verify --strict` が通る
+- 新しい方の `--self-test` が、この Mac で通る
+
+ほかに：
+- 入れ替わるのは `Input Methods` という名前のフォルダにあるものだけです（`mac/dist` のビルドは入れ替わらない）。
+- 下書き・プレリリース・`vX.Y.Z` でないタグ（データ用の `data-N`）は見ません。
+- 環境設定の「一般」→「自動でアップデート」で止められます。入力メニューの「アップデートを確認」と、環境設定の「今すぐ確認」はすぐに確かめます。
+- 手で試す：`~/Library/Input\ Methods/Ryu.app/Contents/MacOS/Ryu --update`（1回だけ確かめて入れる。動いているものは `mac/scripts/restart.sh` で入れ替わる）、`--install-archive Ryu.zip Ryu.zip.sig`（手元の zip で同じ確認と入れ替え）。
+- 自動アップデートを持たない v0.1.3 以前は、一度だけ手で入れ直してください（README の「入れ方」）。
+
+**署名の鍵（一度だけ作る）**
+
+秘密鍵をなくすと、入っているアプリは以後の更新を受け付けません（作り直した鍵の更新は署名が合わない）。必ずパスワード管理に控えを取ります。
+
+```sh
+swift build --package-path mac -c release
+mac/.build/release/ryu-sign keygen   # 秘密鍵はクリップボードへ（画面にもファイルにも出さない）。公開鍵を表示する
+# 1. クリップボードの秘密鍵をパスワード管理に貼って保存する
+# 2. gh secret set RYU_UPDATE_SIGNING_KEY   （聞かれたら貼る）
+# 3. 別の文字をコピーして、クリップボードから秘密鍵を消す
+# 4. 表示された公開鍵を mac/packaging/Info.plist の RyuUpdatePublicKey に入れてコミットする
+```
+
+鍵を替える時は、新しい公開鍵を Info.plist に入れた版を**古い鍵で**署名して出し、それが行き渡ってから Secret を新しい鍵にします。
+
+**データ用のリリース**
+
+辞書（Mozc）・表・パラメータ・英語の頻度表は git の外にあるので、`data-N` というリリースに置き、CI はそこから取ります。データを替える時は：
+
+```sh
+mac/scripts/publish-data.sh data-2     # data/ から集めてプレリリースとして公開し、タグとチェックサムを書く
+git add mac/packaging/data-release mac/packaging/data.sha256   # これをコミットすると、次のリリースから使われる
+```
+
+CI はダウンロードしたファイルを `mac/packaging/data.sha256` で確かめます。
 
 ## 入力ソースの登録（`packaging/Info.plist`）
 

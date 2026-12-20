@@ -17,6 +17,8 @@ enum Preferences {
     /// Ctrl keys after which the next key goes to the app (tmux's Ctrl+B → c).
     static let prefixesKey = "prefixKeys"
     static let defaultPrefixes = "x b"
+    /// Install new releases from GitHub by itself.
+    static let autoUpdateKey = "autoUpdate"
 
     private static func bool(_ key: String, _ fallback: Bool) -> Bool {
         UserDefaults.standard.object(forKey: key) as? Bool ?? fallback
@@ -40,6 +42,11 @@ enum Preferences {
     static var contribute: Bool {
         get { bool(contributeKey, false) }
         set { UserDefaults.standard.set(newValue, forKey: contributeKey) }
+    }
+
+    static var autoUpdate: Bool {
+        get { bool(autoUpdateKey, true) }
+        set { UserDefaults.standard.set(newValue, forKey: autoUpdateKey) }
     }
 
     static var commands: Bool {

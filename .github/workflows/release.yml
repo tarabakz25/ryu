@@ -8,6 +8,10 @@
 # Actions タブの「Run workflow」からは上げ幅か X.Y.Z を指定して手動でも実行できる。
 #
 # 書き換えるファイルは scripts/bump-version.sh を参照。
+#
+# リリースは下書きで作り、mac のジョブが Ryu.app を作って署名し、Ryu.zip と Ryu.zip.sig を
+# 添付してから公開する。入れてあるアプリはこれを見て自分を更新する（docs/mac-ime.md「アップデート」）。
+# 途中で落ちたら、そのリリースは下書きのまま残り、アプリには届かない。
 name: release
 
 on:
@@ -35,6 +39,8 @@ jobs:
     # （GITHUB_TOKEN の push は元々ワークフローを起動しないが、念のため）。
     if: "!startsWith(github.event.head_commit.message, 'release: v')"
     runs-on: ubuntu-latest
+    outputs:
+      next: ${{ steps.version.outputs.next }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -86,9 +92,58 @@ jobs:
           git tag -a "v$NEXT" -m "v$NEXT"
           git push --atomic origin HEAD:main "v$NEXT"
 
-      - name: GitHub Release を作る
+      - name: GitHub Release を下書きで作る
         if: steps.bump.outputs.level != 'skip'
         env:
           GH_TOKEN: ${{ github.token }}
           NEXT: ${{ steps.version.outputs.next }}
-        run: gh release create "v$NEXT" --verify-tag --generate-notes --title "v$NEXT"
+        run: gh release create "v$NEXT" --verify-tag --generate-notes --title "v$NEXT" --draft
+
+  mac:
+    needs: release
+    if: needs.release.outputs.next != ''
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEXT: ${{ needs.release.outputs.next }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ needs.release.outputs.next }}
+
+      # 辞書・表・英語の頻度表は git の外にあるので、データ用のリリース（mac/scripts/publish-data.sh）から取る。
+      - name: データを取ってくる
+        run: |
+          TAG="$(tr -d '[:space:]' < mac/packaging/data-release)"
+          gh release download "$TAG" -D "$RUNNER_TEMP/data"
+          (cd "$RUNNER_TEMP/data" && shasum -a 256 -c "$GITHUB_WORKSPACE/mac/packaging/data.sha256")
+          tar -xzf "$RUNNER_TEMP/data/mozc.tar.gz" -C "$RUNNER_TEMP/data"
+
+      - name: Ryu.app を作る（Apple シリコンと Intel の両方）
+        run: |
+          RYU_UNIVERSAL=1 \
+          RYU_MOZC="$RUNNER_TEMP/data/mozc" \
+          RYU_TABLE="$RUNNER_TEMP/data/table.ryu" \
+          RYU_PARAMS="$RUNNER_TEMP/data/params.json" \
+          RYU_ENGLISH="$RUNNER_TEMP/data/english-frequency.tsv" \
+            mac/scripts/build-app.sh
+          lipo -archs mac/dist/Ryu.app/Contents/MacOS/Ryu
+
+      - name: 同梱のエンジンで変換できる
+        run: mac/dist/Ryu.app/Contents/MacOS/Ryu --self-test
+
+      # 秘密鍵は Secret にだけある。Info.plist の公開鍵と対になっていなければここで落ちる。
+      - name: 固めて署名する
+        env:
+          RYU_UPDATE_SIGNING_KEY: ${{ secrets.RYU_UPDATE_SIGNING_KEY }}
+        run: |
+          BIN="$(swift build --package-path mac -c release --arch arm64 --arch x86_64 --show-bin-path)"
+          cd mac/dist
+          ditto -c -k --keepParent Ryu.app Ryu.zip
+          "$BIN/ryu-sign" sign Ryu.zip > Ryu.zip.sig
+          "$BIN/ryu-sign" verify Ryu.zip Ryu.zip.sig Ryu.app/Contents/Info.plist
+
+      - name: 添付して公開する
+        run: |
+          gh release upload "v$NEXT" mac/dist/Ryu.zip mac/dist/Ryu.zip.sig
+          gh release edit "v$NEXT" --draft=false --latest

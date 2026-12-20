@@ -1,0 +1,17 @@
+table.ryu, params.json
+
+Co-occurrence statistics for ranking candidates, made by ryu (docs/design.md
+「データ」「再学習」). The table holds counts and weights, not the text it was
+counted from. It was counted from, and then adjusted with, these corpora:
+
+- Wikipedia (Japanese), wikimedia/wikipedia 20231101.ja
+  License: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+  https://creativecommons.org/licenses/by-sa/4.0/
+- FineWeb2, HuggingFaceFW/fineweb-2, jpn_Jpan
+  License: Open Data Commons Attribution License v1.0 (ODC-By 1.0)
+  https://opendatacommons.org/licenses/by/1-0/
+- FineWeb2 Edu Japanese, hotchpotch/fineweb-2-edu-japanese (the adjustment cases)
+  License: Open Data Commons Attribution License v1.0 (ODC-By 1.0)
+  https://opendatacommons.org/licenses/by/1-0/
+
+The readings come from the Mozc OSS dictionary (licenses/Mozc-dictionary_oss-README.txt).
